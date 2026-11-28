@@ -27,6 +27,8 @@ class DiscussionBoard(StrEnum):
     """The homework tab (`?type=homework`)."""
     TEAM = "team"
     """The team tab (`?type=team`)."""
+    MATERIAL = "material"
+    """The course material discussion tab."""
 
 
 class Post(Submission):
@@ -64,7 +66,11 @@ class Discussion(BaseModel):
     )
 
     @model_validator(mode="after")
-    def check_material_id(self) -> Self:
-        if self.type is DiscussionType.MATERIAL and self.material_id is None:
+    def check_material_fields(self) -> Self:
+        is_material_type = self.type is DiscussionType.MATERIAL
+        is_material_board = self.board is DiscussionBoard.MATERIAL
+        if is_material_type != is_material_board:
+            raise ValueError("board must be material if and only if type is material")
+        if is_material_type and self.material_id is None:
             raise ValueError("material_id is required when type is material")
         return self

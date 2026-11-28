@@ -13,7 +13,7 @@ MATERIAL_EXAMPLE = {
     "id": "279644",
     "course_id": "40285",
     "type": "material",
-    "board": "general",
+    "board": "material",
     "title": None,
     "reply_count": 0,
     "last_post_at": "2026-10-05T16:01:35+08:00",
@@ -128,7 +128,7 @@ def test_enum_values():
     boards = {item.value for item in discussion_module.DiscussionBoard}
 
     assert types == {"course", "material"}
-    assert boards == {"general", "homework", "team"}
+    assert boards == {"general", "homework", "team", "material"}
     with pytest.raises(ValidationError):
         discussion_class(**{**REQUIRED, "type": "forum"})
     with pytest.raises(ValidationError):
@@ -197,16 +197,54 @@ def test_material_id_rule():
 
     discussion_class = discussion_module.Discussion
 
-    material = discussion_class(**{**REQUIRED, "type": "material", "material_id": "249841"})
+    comment = {**REQUIRED, "type": "material", "board": "material"}
+
+    material = discussion_class(**comment, material_id="249841")
     assert material.material_id == "249841"
 
     with pytest.raises(ValidationError, match="material_id is required"):
-        discussion_class(**{**REQUIRED, "type": "material"})
+        discussion_class(**comment)
     with pytest.raises(ValidationError, match="material_id is required"):
-        discussion_class(**{**REQUIRED, "type": "material", "material_id": None})
+        discussion_class(**comment, material_id=None)
 
     course = discussion_class(**REQUIRED)
     assert course.material_id is None
+
+
+@pytest.mark.parametrize(
+    ("discussion_type", "board"),
+    [
+        ("material", "material"),
+        ("course", "general"),
+        ("course", "homework"),
+        ("course", "team"),
+    ],
+)
+def test_type_board_match(discussion_type, board):
+    from eeclass_mcp.models import discussion as discussion_module
+
+    data = {**REQUIRED, "type": discussion_type, "board": board, "material_id": "249841"}
+    discussion = discussion_module.Discussion(**data)
+
+    assert (discussion.type, discussion.board) == (discussion_type, board)
+
+
+@pytest.mark.parametrize(
+    ("discussion_type", "board"),
+    [
+        ("material", "general"),
+        ("material", "homework"),
+        ("material", "team"),
+        ("course", "material"),
+    ],
+)
+def test_type_board_mismatch(discussion_type, board):
+    from eeclass_mcp.models import discussion as discussion_module
+
+    data = {**REQUIRED, "type": discussion_type, "board": board, "material_id": "249841"}
+
+    with pytest.raises(ValidationError, match="board must be material"):
+        discussion_module.Discussion(**data)
 
 
 def test_exported():
