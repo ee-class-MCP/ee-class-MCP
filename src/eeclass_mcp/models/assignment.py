@@ -1,44 +1,43 @@
 """Pydantic data model for course assignments."""
 
+from datetime import datetime
 from enum import StrEnum
 
 from pydantic import Field, HttpUrl
 
-from .file import Attachment
+from .submission import Submission
 
 
 class AssignmentStatus(StrEnum):
     """Enumeration of possible assignment submission statuses."""
 
-    NOT_STARTED = "not_started"
-    """The assignment is present, but has not yet started."""
     NOT_SUBMITTED = "not_submitted"
-    """The assignment is available for submission, but has not been submitted."""
+    """The assignment has not been submitted."""
     DRAFTED = "drafted"
-    """The assignment is a draft."""
+    """The assignment is being edited and has not been submitted."""
     SUBMITTED = "submitted"
-    """The assignment has been submitted."""
-    MISSED = "missed"
-    """The assignment was not submitted before the deadline."""
+    """The assignment has been submitted but not graded."""
     GRADED = "graded"
     """The assignment has been graded."""
 
 
-class Assignment(Attachment):
+class Assignment(Submission):
     """Represents an assignment or homework item in a course."""
 
     id: str = Field(..., description="Assignment identifier.")
+    course_id: str = Field(..., description="Identifier of the course it belongs to.")
     title: str = Field(..., description="Assignment title.")
-    description: str | None = Field(
-        default=None, description="Assignment description or instructions."
+    due_at: datetime | None = Field(default=None, description="Submission deadline.")
+    allow_late: bool | None = Field(
+        default=None, description="Whether late submissions are allowed, if known."
     )
-    download_files: list[Attachment] | None = Field(
-        default=None, description="Local path to the downloaded assignment file."
-    )
-    due_at: str | None = Field(default=None, description="Submission deadline string.")
-    allow_late: bool = Field(default=False, description="Whether late submissions are allowed.")
     status: AssignmentStatus | None = Field(
         default=None,
         description="Submission status (e.g. submitted, not_submitted, graded).",
     )
+    score: float | None = Field(default=None, description="Score, if graded.")
+    weight: float | None = Field(
+        default=None, description="Grade weight as a fraction (5% is 0.05)."
+    )
+    submitted_count: int | None = Field(default=None, description="Number of submissions.")
     url: HttpUrl = Field(..., description="Direct URL to the assignment page.")
