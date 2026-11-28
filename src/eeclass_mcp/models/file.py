@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 
+
 class Attachment(BaseModel):
     """Represents a downloadable file attachment."""
 

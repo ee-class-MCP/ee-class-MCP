@@ -1,11 +1,11 @@
 """Pydantic data model for locally downloaded files."""
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from file import Attachment
+from .file import Attachment
 
 
-class DownloadedFile(BaseModel, Attachment):
+class DownloadedFile(Attachment):
     """Metadata returned after downloading an attachment locally."""
 
     saved_path: str = Field(..., description="Absolute local path to the downloaded file.")

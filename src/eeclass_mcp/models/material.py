@@ -1,9 +1,11 @@
 """Pydantic data models for course materials and attachments."""
 
-from pydantic import BaseModel, Field
-from file import Attachment
+from pydantic import Field
 
-class MaterialItem(BaseModel, Attachment):
+from .file import Attachment
+
+
+class MaterialItem(Attachment):
     """Represents a teaching material / lecture entry in a course."""
 
     id: str = Field(..., description="Material item identifier.")
