@@ -6,7 +6,7 @@ import pytest
 from pydantic import HttpUrl, ValidationError
 
 import eeclass_mcp.models
-from eeclass_mcp.models.file import Attachment
+from eeclass_mcp.models.attachment import Attachment
 from eeclass_mcp.models.material import MaterialItem, MaterialSource, MaterialType
 from eeclass_mcp.models.submission import Submission
 

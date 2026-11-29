@@ -1,9 +1,8 @@
 """Pydantic data models for upcoming dashboard events."""
 
-from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import AwareDatetime, BaseModel, Field, HttpUrl
 
 
 class EventType(StrEnum):
@@ -24,5 +23,5 @@ class Event(BaseModel):
     course_id: str = Field(..., description="Course ID.")
     title: str = Field(..., description="Event title.")
     type: EventType = Field(..., description="Event type.")
-    due_at: datetime = Field(..., description="Deadline, UTC+8.")
+    due_at: AwareDatetime = Field(..., description="Deadline, UTC+8.")
     url: HttpUrl = Field(..., description="Full URL of the item.")

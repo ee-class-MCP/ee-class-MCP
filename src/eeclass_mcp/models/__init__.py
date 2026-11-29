@@ -2,11 +2,12 @@
 
 from .announcement import Announcement
 from .assignment import Assignment, AssignmentStatus
+from .attachment import Attachment
 from .course import Course
-from .discussion import Discussion, DiscussionBoard, DiscussionType, Post
+from .discussion import Discussion, DiscussionType, Post
 from .download import DownloadedFile
 from .event import Event, EventType
-from .material import Attachment, MaterialItem, MaterialSource, MaterialType
+from .material import MaterialItem, MaterialSource, MaterialType
 from .quiz import Quiz
 from .submission import Submission
 
@@ -17,7 +18,6 @@ __all__ = [
     "Attachment",
     "Course",
     "Discussion",
-    "DiscussionBoard",
     "DiscussionType",
     "DownloadedFile",
     "Event",

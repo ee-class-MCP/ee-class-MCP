@@ -6,14 +6,13 @@ import pytest
 from pydantic import HttpUrl, ValidationError
 
 import eeclass_mcp.models
-from eeclass_mcp.models.file import Attachment
+from eeclass_mcp.models.attachment import Attachment
 from eeclass_mcp.models.submission import Submission
 
 MATERIAL_EXAMPLE = {
     "id": "279644",
     "course_id": "40285",
     "type": "material",
-    "board": "material",
     "title": None,
     "reply_count": 0,
     "last_post_at": "2026-10-05T16:01:35+08:00",
@@ -26,8 +25,7 @@ MATERIAL_EXAMPLE = {
 THREAD_EXAMPLE = {
     "id": "286539",
     "course_id": "40286",
-    "type": "course",
-    "board": "general",
+    "type": "general",
     "title": "Lex 編譯器設定",
     "reply_count": 2,
     "last_post_at": "2026-11-11T00:00:00+08:00",
@@ -75,8 +73,7 @@ THREAD_EXAMPLE = {
 REQUIRED = {
     "id": "286539",
     "course_id": "40286",
-    "type": "course",
-    "board": "general",
+    "type": "general",
     "reply_count": 2,
     "url": "https://ncueeclass.ncu.edu.tw/course/courseDiscuss/286539",
 }
@@ -109,7 +106,6 @@ def test_field_types():
     assert discussion.last_post_at.utcoffset() == timedelta(hours=8)
     assert type(discussion.reply_count) is int
     assert isinstance(discussion.type, discussion_module.DiscussionType)
-    assert isinstance(discussion.board, discussion_module.DiscussionBoard)
     assert isinstance(discussion.url, HttpUrl)
     assert isinstance(discussion.posts[0], discussion_module.Post)
     assert isinstance(discussion.posts[1].attachments[0], Attachment)
@@ -125,14 +121,19 @@ def test_enum_values():
 
     discussion_class = discussion_module.Discussion
     types = {item.value for item in discussion_module.DiscussionType}
-    boards = {item.value for item in discussion_module.DiscussionBoard}
 
-    assert types == {"course", "material"}
-    assert boards == {"general", "homework", "team", "material"}
-    with pytest.raises(ValidationError):
-        discussion_class(**{**REQUIRED, "type": "forum"})
-    with pytest.raises(ValidationError):
-        discussion_class(**{**REQUIRED, "board": "news"})
+    assert types == {"general", "homework", "team", "material"}
+    for value in ("course", "forum"):
+        with pytest.raises(ValidationError) as error:
+            discussion_class(**{**REQUIRED, "type": value})
+        assert [e["loc"] for e in error.value.errors()] == [("type",)]
+
+
+def test_no_board_field():
+    from eeclass_mcp.models import discussion as discussion_module
+
+    assert "board" not in discussion_module.Discussion.model_fields
+    assert not hasattr(discussion_module, "DiscussionBoard")
 
 
 def test_discussion_defaults():
@@ -150,7 +151,7 @@ def test_discussion_defaults():
     assert second.posts == []
 
 
-@pytest.mark.parametrize("field", ["id", "course_id", "type", "board", "reply_count", "url"])
+@pytest.mark.parametrize("field", ["id", "course_id", "type", "reply_count", "url"])
 def test_discussion_required_fields(field):
     from eeclass_mcp.models import discussion as discussion_module
 
@@ -197,57 +198,31 @@ def test_material_id_rule():
 
     discussion_class = discussion_module.Discussion
 
-    comment = {**REQUIRED, "type": "material", "board": "material"}
+    comment = {**REQUIRED, "type": "material"}
 
     material = discussion_class(**comment, material_id="249841")
     assert material.material_id == "249841"
+    # Only None is rejected.
+    assert discussion_class(**comment, material_id="").material_id == ""
 
     with pytest.raises(ValidationError, match="material_id is required"):
         discussion_class(**comment)
     with pytest.raises(ValidationError, match="material_id is required"):
         discussion_class(**comment, material_id=None)
 
-    course = discussion_class(**REQUIRED)
-    assert course.material_id is None
 
-
-@pytest.mark.parametrize(
-    ("discussion_type", "board"),
-    [
-        ("material", "material"),
-        ("course", "general"),
-        ("course", "homework"),
-        ("course", "team"),
-    ],
-)
-def test_type_board_match(discussion_type, board):
+@pytest.mark.parametrize("discussion_type", ["general", "homework", "team"])
+def test_material_id_not_needed(discussion_type):
     from eeclass_mcp.models import discussion as discussion_module
 
-    data = {**REQUIRED, "type": discussion_type, "board": board, "material_id": "249841"}
-    discussion = discussion_module.Discussion(**data)
+    discussion = discussion_module.Discussion(**{**REQUIRED, "type": discussion_type})
 
-    assert (discussion.type, discussion.board) == (discussion_type, board)
-
-
-@pytest.mark.parametrize(
-    ("discussion_type", "board"),
-    [
-        ("material", "general"),
-        ("material", "homework"),
-        ("material", "team"),
-        ("course", "material"),
-    ],
-)
-def test_type_board_mismatch(discussion_type, board):
-    from eeclass_mcp.models import discussion as discussion_module
-
-    data = {**REQUIRED, "type": discussion_type, "board": board, "material_id": "249841"}
-
-    with pytest.raises(ValidationError, match="board must be material"):
-        discussion_module.Discussion(**data)
+    assert discussion.type == discussion_type
+    assert discussion.material_id is None
 
 
 def test_exported():
-    names = {"Discussion", "DiscussionType", "DiscussionBoard", "Post"}
+    names = {"Discussion", "DiscussionType", "Post"}
 
     assert names <= set(eeclass_mcp.models.__all__)
+    assert "DiscussionBoard" not in eeclass_mcp.models.__all__

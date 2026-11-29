@@ -1,13 +1,14 @@
 """Tests for the DownloadedFile model (docs section 3.6)."""
 
+from pathlib import Path
+
 import pytest
 from pydantic import HttpUrl, ValidationError
 
+from eeclass_mcp.models.attachment import Attachment
 from eeclass_mcp.models.download import DownloadedFile
-from eeclass_mcp.models.file import Attachment
 
 EXAMPLE = {
-    "filename": "ch07.pdf",
     "saved_path": "/home/student/eeclass-downloads/ch07.pdf",
     "size_bytes": 1544029,
     "content_type": "application/pdf",
@@ -18,13 +19,14 @@ EXAMPLE = {
 def test_example_json_round_trip():
     downloaded = DownloadedFile(**EXAMPLE)
 
-    assert downloaded.model_dump(mode="json") == EXAMPLE
+    # The JSON path uses the separator of the current operating system.
+    expected = {**EXAMPLE, "saved_path": str(Path("/home/student/eeclass-downloads/ch07.pdf"))}
+    assert downloaded.model_dump(mode="json") == expected
 
 
 def test_not_attachment():
     assert not issubclass(DownloadedFile, Attachment)
     assert set(DownloadedFile.model_fields) == {
-        "filename",
         "saved_path",
         "size_bytes",
         "content_type",
@@ -47,3 +49,22 @@ def test_field_types():
 
     assert isinstance(downloaded.source_url, HttpUrl)
     assert type(downloaded.size_bytes) is int
+    assert isinstance(downloaded.saved_path, Path)
+    assert downloaded.saved_path.name == "ch07.pdf"
+
+
+def test_extra_filename_ignored():
+    downloaded = DownloadedFile(**EXAMPLE, filename="ch07.pdf")
+
+    assert not hasattr(downloaded, "filename")
+    assert "filename" not in downloaded.model_dump(mode="json")
+
+
+def test_saved_path_required():
+    data = dict(EXAMPLE)
+    del data["saved_path"]
+
+    with pytest.raises(ValidationError) as error:
+        DownloadedFile(**data)
+
+    assert [item["loc"] for item in error.value.errors()] == [("saved_path",)]

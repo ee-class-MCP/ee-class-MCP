@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, Field
 
-from .file import Attachment
+from .attachment import Attachment
 
 
 class Submission(BaseModel):

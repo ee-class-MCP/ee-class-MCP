@@ -1,11 +1,10 @@
 """Pydantic data models for course materials."""
 
-from datetime import datetime
 from enum import StrEnum
 
-from pydantic import Field, HttpUrl
+from pydantic import AwareDatetime, Field, HttpUrl
 
-from .file import Attachment
+from .attachment import Attachment
 from .submission import Submission
 
 
@@ -38,7 +37,7 @@ class MaterialItem(Submission):
     title: str = Field(..., description="Material title.")
     type: MaterialType = Field(..., description="Material type.")
     source: MaterialSource = Field(..., description="Where the material was found.")
-    published_at: datetime | None = Field(default=None, description="Publish date and time.")
+    published_at: AwareDatetime | None = Field(default=None, description="Publish date and time.")
     url: HttpUrl | None = Field(default=None, description="Material page or video URL.")
     main_file: Attachment | None = Field(default=None, description="The directly uploaded file.")
     duration: str | None = Field(default=None, description="Video length (e.g. 23:26).")

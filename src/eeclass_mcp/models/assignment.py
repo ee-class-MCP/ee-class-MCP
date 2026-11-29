@@ -1,9 +1,8 @@
 """Pydantic data model for course assignments."""
 
-from datetime import datetime
 from enum import StrEnum
 
-from pydantic import Field, HttpUrl
+from pydantic import AwareDatetime, Field, HttpUrl
 
 from .submission import Submission
 
@@ -27,7 +26,7 @@ class Assignment(Submission):
     id: str = Field(..., description="Assignment identifier.")
     course_id: str = Field(..., description="Identifier of the course it belongs to.")
     title: str = Field(..., description="Assignment title.")
-    due_at: datetime | None = Field(default=None, description="Submission deadline.")
+    due_at: AwareDatetime | None = Field(default=None, description="Submission deadline.")
     allow_late: bool | None = Field(
         default=None, description="Whether late submissions are allowed, if known."
     )

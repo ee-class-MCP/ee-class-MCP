@@ -1,7 +1,7 @@
 """Tests for the Submission model (docs section 3.0)."""
 
 import eeclass_mcp.models
-from eeclass_mcp.models.file import Attachment
+from eeclass_mcp.models.attachment import Attachment
 from eeclass_mcp.models.submission import Submission
 
 ATTACHMENT_EXAMPLE = {
