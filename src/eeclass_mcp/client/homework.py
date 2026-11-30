@@ -14,7 +14,7 @@ LATEST_EVENT_PATH = "/dashboard/latestEvent"
 
 _HOMEWORK_LIST_MARKER = re.compile(r"""\bid\s*=\s*["']homeworkListTable["']""")
 _HOMEWORK_PAGE_MARKER = re.compile(r"""\bclass\s*=\s*["'][^"']*\bapp-course_homework-show\b""")
-_LATEST_EVENT_MARKER = re.compile(r"<table\b", re.IGNORECASE)
+_LATEST_EVENT_MARKER = re.compile(r"""\bid\s*=\s*["']recentEventTable["']""")
 
 
 def _validate_id(value: int, name: str) -> int:

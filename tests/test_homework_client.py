@@ -66,14 +66,12 @@ def test_path_builders_reject_invalid_ids(bad: int) -> None:
         homework_path(bad)
 
 
-@pytest.mark.parametrize(
-    "fixture", ["course_homeworkList_40286.html", "course_homeworkList_42511.html"]
-)
-async def test_fetch_homework_list_html(fixture: str) -> None:
-    html = load_fixture(fixture)
+@pytest.mark.parametrize("course_id", [40286, 42511])
+async def test_fetch_homework_list_html(course_id: int) -> None:
+    html = load_fixture(f"course_homeworkList_{course_id}.html")
     client = FakeClient(html)
-    assert await fetch_homework_list_html(client, 40286) == html
-    assert client.requested == ["/course/homeworkList/40286"]
+    assert await fetch_homework_list_html(client, course_id) == html
+    assert client.requested == [f"/course/homeworkList/{course_id}"]
 
 
 async def test_fetch_homework_html() -> None:
@@ -96,6 +94,22 @@ async def test_unexpected_page_raises() -> None:
         await fetch_homework_list_html(client, 1)
     with pytest.raises(EeClassClientError):
         await fetch_homework_html(client, 1)
+    with pytest.raises(EeClassClientError):
+        await fetch_latest_event_html(client)
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "course_homeworkList_40286.html",
+        "course_bulletin_40286.html",
+        "course_material_40286.html",
+        "dashboard_latestBulletin.html",
+    ],
+)
+async def test_latest_event_rejects_other_table_pages(fixture: str) -> None:
+    # These pages also contain a <table>, so only the recentEventTable id identifies the page.
+    client = FakeClient(load_fixture(fixture))
     with pytest.raises(EeClassClientError):
         await fetch_latest_event_html(client)
 
