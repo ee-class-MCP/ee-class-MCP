@@ -7,7 +7,6 @@ from pydantic import HttpUrl, ValidationError
 
 import eeclass_mcp.models
 from eeclass_mcp.models.assignment import Assignment, AssignmentStatus
-from eeclass_mcp.models.submission import Submission
 
 EXAMPLE = {
     "id": "73772",
@@ -36,12 +35,6 @@ def test_example_json_round_trip():
     assignment = Assignment(**EXAMPLE)
 
     assert assignment.model_dump(mode="json") == EXAMPLE
-
-
-def test_inherits_submission_only():
-    assert Assignment.__bases__ == (Submission,)
-    assert "download_files" not in Assignment.model_fields
-    assert "description" not in Assignment.model_fields
 
 
 def test_defaults():

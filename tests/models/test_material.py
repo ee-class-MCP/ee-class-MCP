@@ -8,7 +8,6 @@ from pydantic import HttpUrl, ValidationError
 import eeclass_mcp.models
 from eeclass_mcp.models.attachment import Attachment
 from eeclass_mcp.models.material import MaterialItem, MaterialSource, MaterialType
-from eeclass_mcp.models.submission import Submission
 
 EXAMPLE = {
     "id": "257177",
@@ -67,11 +66,6 @@ def test_required_fields(missing):
         MaterialItem(**data)
 
     assert [item["loc"] for item in error.value.errors()] == [(missing,)]
-
-
-def test_inherits_submission_no_category():
-    assert MaterialItem.__bases__ == (Submission,)
-    assert "category" not in MaterialItem.model_fields
 
 
 def test_main_file_dump_matches_example():

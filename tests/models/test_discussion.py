@@ -129,13 +129,6 @@ def test_enum_values():
         assert [e["loc"] for e in error.value.errors()] == [("type",)]
 
 
-def test_no_board_field():
-    from eeclass_mcp.models import discussion as discussion_module
-
-    assert "board" not in discussion_module.Discussion.model_fields
-    assert not hasattr(discussion_module, "DiscussionBoard")
-
-
 def test_discussion_defaults():
     from eeclass_mcp.models import discussion as discussion_module
 

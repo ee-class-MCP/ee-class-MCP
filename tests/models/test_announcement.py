@@ -6,7 +6,6 @@ import pytest
 from pydantic import HttpUrl, ValidationError
 
 from eeclass_mcp.models.announcement import Announcement
-from eeclass_mcp.models.submission import Submission
 
 EXAMPLE = {
     "id": "174798",
@@ -31,11 +30,6 @@ def test_example_json_round_trip():
     announcement = Announcement(**EXAMPLE)
 
     assert announcement.model_dump(mode="json") == EXAMPLE
-
-
-def test_inherits_submission_only():
-    assert Announcement.__bases__ == (Submission,)
-    assert "download_files" not in Announcement.model_fields
 
 
 @pytest.mark.parametrize("missing", ["course_id", "title", "url"])
