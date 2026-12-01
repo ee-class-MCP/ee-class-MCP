@@ -1,14 +1,14 @@
 """Pydantic data model for courses."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, HttpUrl
 
 
 class Course(BaseModel):
     """Represents a course on NCU ee-class."""
 
-    id: int = Field(..., ge=0, description="Course identifier on ee-class.")
+    id: str = Field(..., description="Course identifier on ee-class.")
     code: str = Field(..., min_length=1, description="Course code (e.g. CE2013*).")
     name: str = Field(..., min_length=1, description="Course title.")
-    semester: str | None = Field(default=None, description="Academic semester (e.g. 114-1).")
-    instructor: str | None = Field(default=None, description="Course instructor name.")
-    url: str | None = Field(default=None, description="Course homepage URL.")
+    instructor: list[str] = Field(default_factory=list, description="Course instructor names.")
+    semester: str | None = Field(default=None, description="Academic semester (e.g. 1151).")
+    url: HttpUrl = Field(..., description="Course homepage URL.")
