@@ -1,6 +1,7 @@
-"""HTML parser for NCU ee-class course list pages.
+"""HTML parser for the NCU ee-class course list (``/dashboard``).
 
-Maintained by the MCP team.
+Each enrolled course is a ``.fs-imageEx`` card whose ``.fs-hint`` lines read
+``老師: A, B``, ``班級: ...`` and ``代碼: CE3006*``. The page has no semester label.
 """
 
 import logging
@@ -12,7 +13,13 @@ from bs4 import BeautifulSoup
 from eeclass_mcp.models.course import Course
 
 logger = logging.getLogger(__name__)
+
+# Course.url is HttpUrl, so relative hrefs must be resolved against an absolute base.
+DEFAULT_BASE_URL = "https://ncueeclass.ncu.edu.tw"
+
 _COURSE_ID_RE = re.compile(r"/course/(\d+)")
+# ee-class separates co-instructors with ", "; also accept full-width separators.
+_INSTRUCTOR_SPLIT_RE = re.compile(r"\s*[,，、]\s*")
 
 
 def _extract_after_colon(text: str) -> str:
@@ -23,9 +30,14 @@ def _extract_after_colon(text: str) -> str:
     return text.strip()
 
 
-def parse_courses(html: str, base_url: str = "") -> list[Course]:
-    """Parse course entries from NCU ee-class HTML."""
+def _split_instructors(text: str) -> list[str]:
+    return [name for name in _INSTRUCTOR_SPLIT_RE.split(text) if name]
+
+
+def parse_courses(html: str, base_url: str = DEFAULT_BASE_URL) -> list[Course]:
+    """Parse course cards from the ee-class dashboard HTML into ``Course`` models."""
     soup = BeautifulSoup(html, "lxml")
+    base = base_url or DEFAULT_BASE_URL
     courses: list[Course] = []
 
     for card in soup.select("ul.clearfix > li .fs-imageEx"):
@@ -37,14 +49,14 @@ def parse_courses(html: str, base_url: str = "") -> list[Course]:
         match = _COURSE_ID_RE.search(href)
         if not match:
             continue
-        course_id = int(match.group(1))
+        course_id = match.group(1)
 
         label_el = card.select_one(".fs-label a") or link_el
         name = " ".join(label_el.get_text().split())
         if not name:
             continue
 
-        instructor: str | None = None
+        instructors: list[str] = []
         code: str | None = None
 
         for hint_div in card.select(".fs-hint > div"):
@@ -52,7 +64,7 @@ def parse_courses(html: str, base_url: str = "") -> list[Course]:
             if not text:
                 continue
             if text.startswith(("老師:", "老師：", "Teacher:", "Instructor:")):
-                instructor = _extract_after_colon(text) or None
+                instructors = _split_instructors(_extract_after_colon(text))
             elif text.startswith(("代碼:", "代碼：", "Code:", "Course Code:")):
                 code = _extract_after_colon(text) or None
 
@@ -60,15 +72,13 @@ def parse_courses(html: str, base_url: str = "") -> list[Course]:
             logger.warning("Course %s (%s) missing course code; skipping.", course_id, name)
             continue
 
-        full_url = urljoin(base_url, href) if base_url else href
-
         courses.append(
             Course(
                 id=course_id,
                 code=code,
                 name=name,
-                instructor=instructor,
-                url=full_url,
+                instructor=instructors,
+                url=urljoin(base, href),
             )
         )
 
