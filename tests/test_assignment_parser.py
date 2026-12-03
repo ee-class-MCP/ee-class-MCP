@@ -154,3 +154,88 @@ def test_homework_detail_missing_title():
 <div class="app-course_homework-show"><div class="fs-page-header"></div></div>"""
     with pytest.raises(ValueError, match="title"):
         parse_assignment_detail(html, "1")
+
+
+def test_homework_list_inline_space_between_elements_kept():
+    html = _list_html("-").replace("<td>10-02 00:00</td>", "<td>2026-10-02 <span>12:00</span></td>")
+    (item,) = parse_assignments(html, course_id="1", now=NOW)
+    assert item.due_at == datetime(2026, 10, 2, 12, 0, tzinfo=TAIPEI)
+
+
+def test_homework_list_title_words_not_glued():
+    html = _list_html("-").replace(
+        '<span class="text">HW</span>', '<span class="text">Final <b>Project</b> Report</span>'
+    )
+    (item,) = parse_assignments(html, course_id="1", now=NOW)
+    assert item.title == "Final Project Report"
+
+
+def _list_html_no_score_column(comment: str) -> str:
+    return f"""<table id="homeworkListTable"><thead><tr>
+<th>項次</th><th>名稱</th><th></th><th>分組作業</th><th>開放繳交</th><th>期限</th><th>繳交</th>
+<th>評語</th></tr></thead><tbody><tr><td>1</td>
+<td><a href="/course/homework/9" title="HW"><span class="text">HW</span></a></td>
+<td></td><td></td><td>10-01 00:00</td><td>10-02 00:00</td><td></td><td>{comment}</td>
+</tr></tbody></table>"""
+
+
+def test_homework_list_header_without_score_column_does_not_fall_back():
+    (item,) = parse_assignments(_list_html_no_score_column("寫得很好"), course_id="1", now=NOW)
+    assert item.score is None
+    assert item.status == AssignmentStatus.NOT_SUBMITTED
+
+
+def test_homework_list_header_without_score_column_still_submitted():
+    html = _list_html_no_score_column("寫得很好").replace(
+        "<td></td><td>寫得很好</td>", '<td><span class="fa-check"></span></td><td>寫得很好</td>'
+    )
+    (item,) = parse_assignments(html, course_id="1", now=NOW)
+    assert item.status == AssignmentStatus.SUBMITTED
+
+
+def test_homework_list_without_thead_uses_default_columns():
+    html = _list_html("95")
+    html = html[: html.index("<thead>")] + html[html.index("</thead>") + len("</thead>") :]
+    (item,) = parse_assignments(html, course_id="1", now=NOW)
+    assert item.status == AssignmentStatus.GRADED
+    assert item.score == 95.0
+
+
+def _detail_html(content: str = "", extra: str = "") -> str:
+    return f"""<a href="/course/homeworkList/5">作業</a>
+<div class="app-course_homework-show">
+<div class="fs-page-header"><div class="title">T</div></div>
+<div class="fs-description"><dl class="dl-horizontal">
+<dt>說明</dt><dd>{content}</dd>{extra}</dl></div></div>"""
+
+
+def test_homework_detail_inline_formatting_stays_on_one_line():
+    html = _detail_html('請 <b>準時</b> 繳交 <a href="/x">連結</a> <span>謝謝</span>')
+    assert parse_assignment_detail(html, "1").content == "請 準時 繳交 連結 謝謝"
+
+
+def test_homework_detail_block_boundaries_break_lines():
+    html = _detail_html(
+        "<p>第一段 <b>粗體</b></p><div>第二段</div><ul><li>甲</li><li>乙</li></ul>"
+        "第三行<br>第四行<h3>標題</h3>"
+    )
+    assert parse_assignment_detail(html, "1").content == (
+        "第一段 粗體\n第二段\n甲\n乙\n第三行\n第四行\n標題"
+    )
+
+
+def test_homework_detail_course_id_falls_back_to_course_link():
+    html = _detail_html().replace("/course/homeworkList/5", "/course/7")
+    assert parse_assignment_detail(html, "1").course_id == "7"
+
+
+def test_homework_detail_malformed_fields_return_none():
+    extra = (
+        "<dt>成績比重</dt><dd>很多</dd><dt>已繳交</dt><dd>尚無</dd>"
+        "<dt>允許遲交</dt><dd>也許</dd><dt>繳交期限</dt><dd>不明</dd>"
+    )
+    a = parse_assignment_detail(_detail_html("x", extra), "1")
+    assert a.weight is None
+    assert a.submitted_count is None
+    assert a.allow_late is None
+    assert a.due_at is None

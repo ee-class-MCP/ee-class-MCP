@@ -6,6 +6,7 @@ from datetime import datetime
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
+from bs4.element import Comment, Doctype
 
 from eeclass_mcp.models.assignment import Assignment, AssignmentStatus
 from eeclass_mcp.models.attachment import Attachment
@@ -26,21 +27,90 @@ _NO_SCORE = {"", "-", "尚未批改"}
 _DEFAULT_COLUMNS = {"名稱": 1, "開放繳交": 4, "期限": 5, "繳交": 6, "分數": 7}
 
 
+_BLOCK_TAGS = frozenset(
+    [
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "dd",
+        "details",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "hr",
+        "li",
+        "main",
+        "nav",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    ]
+)
+
+
+def _lines(el: Tag) -> list[str]:
+    """Text lines of `el`: break only at block boundaries and `<br>`, keep inline text together."""
+    parts: list[str] = []
+
+    def walk(node: Tag) -> None:
+        for child in node.children:
+            if isinstance(child, Tag):
+                if child.name == "br":
+                    parts.append("\n")
+                    continue
+                block = child.name in _BLOCK_TAGS
+                if block:
+                    parts.append("\n")
+                walk(child)
+                if block:
+                    parts.append("\n")
+            elif not isinstance(child, (Comment, Doctype)):
+                parts.append(str(child))
+
+    walk(el)
+    lines = (" ".join(line.split()) for line in "".join(parts).split("\n"))
+    return [line for line in lines if line]
+
+
 def _text(el: Tag | None) -> str | None:
+    """One-line text; whitespace between inline elements is kept (collapsed to one space)."""
     if el is None:
         return None
-    text = el.get_text(strip=True)
-    return text or None
+    return " ".join(_lines(el)) or None
 
 
 def _column_map(table: Tag) -> dict[str, int]:
-    headers = [th.get_text(strip=True) for th in table.select("thead th")]
-    found = {name: headers.index(name) for name in _DEFAULT_COLUMNS if name in headers}
-    return {**_DEFAULT_COLUMNS, **found}
+    """Map column names to indexes; defaults apply only when no header can be read at all."""
+    headers = [_text(th) or "" for th in table.select("thead th")]
+    if not headers:
+        return dict(_DEFAULT_COLUMNS)
+    return {name: headers.index(name) for name in _DEFAULT_COLUMNS if name in headers}
 
 
-def _cell(cells: list[Tag], index: int) -> Tag | None:
-    return cells[index] if index < len(cells) else None
+def _cell(cells: list[Tag], index: int | None) -> Tag | None:
+    return cells[index] if index is not None and index < len(cells) else None
 
 
 def _opt_datetime(text: str | None, now: datetime | None) -> datetime | None:
@@ -100,17 +170,17 @@ def parse_assignments(
             continue
 
         title = _text(link.select_one("span.text")) or str(link.get("title") or "")
-        score_text = _text(_cell(cells, columns["分數"]))
+        score_text = _text(_cell(cells, columns.get("分數")))
         score = _parse_score(score_text)
-        submit_cell = _cell(cells, columns["繳交"])
+        submit_cell = _cell(cells, columns.get("繳交"))
         submitted = submit_cell is not None and submit_cell.select_one(".fa-check") is not None
 
         assignments.append(
             Assignment(
                 id=match.group(1),
-                title=title or link.get_text(strip=True),
+                title=title or _text(link) or "",
                 url=urljoin(base_url, str(link.get("href"))),
-                due_at=_opt_datetime(_text(_cell(cells, columns["期限"])), now),
+                due_at=_opt_datetime(_text(_cell(cells, columns.get("期限"))), now),
                 score=score,
                 status=_list_status(submitted, _is_graded(score_text)),
                 course_id=course_id,
@@ -186,7 +256,7 @@ def parse_assignment_detail(
 
     fields = _detail_fields(root)
     content_el = fields.get("說明")
-    content = "\n".join(content_el.stripped_strings) if content_el else None
+    content = "\n".join(_lines(content_el)) if content_el else None
 
     return Assignment(
         id=assignment_id,
