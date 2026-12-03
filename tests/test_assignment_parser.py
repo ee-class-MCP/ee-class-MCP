@@ -25,7 +25,7 @@ def _list_html(score: str, check: bool = True) -> str:
 </tr></tbody></table>"""
 
 
-def test_homework_list_rows():
+def test_assignment_list_rows():
     items = parse_assignments(_load("course_homeworkList_40286.html"), course_id="40286", now=NOW)
     assert [a.id for a in items] == ["73772", "75166", "75167"]
     first = items[0]
@@ -42,18 +42,18 @@ def test_homework_list_rows():
         assert item.score is None
 
 
-def test_homework_list_empty():
+def test_assignment_list_empty():
     assert parse_assignments(_load("course_homeworkList_42511.html"), course_id="42511") == []
 
 
-def test_homework_list_graded_numeric_score():
+def test_assignment_list_graded_numeric_score():
     (item,) = parse_assignments(_list_html("95"), course_id="1", now=NOW)
     assert item.status == AssignmentStatus.GRADED
     assert item.score == 95.0
     assert isinstance(item.score, float)
 
 
-def test_homework_list_not_submitted_inline():
+def test_assignment_list_not_submitted_inline():
     (item,) = parse_assignments(_list_html("-", check=False), course_id="1", now=NOW)
     assert item.status == AssignmentStatus.NOT_SUBMITTED
     assert item.score is None
@@ -84,7 +84,7 @@ def test_homework_list_not_submitted_inline():
         ),
     ],
 )
-def test_homework_detail(name, hw_id, course_id, title, allow_late, due, weight, count):
+def test_assignment_detail(name, hw_id, course_id, title, allow_late, due, weight, count):
     a = parse_assignment_detail(_load(name), hw_id)
     assert a.id == hw_id
     assert a.course_id == course_id
@@ -100,7 +100,7 @@ def test_homework_detail(name, hw_id, course_id, title, allow_late, due, weight,
     assert a.attachments == []
 
 
-def test_homework_detail_attachments():
+def test_assignment_detail_attachments():
     html = """<a href="/course/homeworkList/5">作業</a>
 <div class="app-course_homework-show">
 <div class="fs-page-header"><div class="title">T</div></div>
@@ -115,32 +115,32 @@ def test_homework_detail_attachments():
     assert a.allow_late is None
 
 
-def test_homework_detail_missing_root():
+def test_assignment_detail_missing_root():
     with pytest.raises(ValueError):
         parse_assignment_detail("<html><body></body></html>", "1")
 
 
-def test_homework_detail_missing_course_link():
+def test_assignment_detail_missing_course_link():
     html = """<div class="app-course_homework-show">
 <div class="fs-page-header"><div class="title">T</div></div></div>"""
     with pytest.raises(ValueError, match="Course id"):
         parse_assignment_detail(html, "1")
 
 
-def test_homework_list_non_numeric_score_is_graded():
+def test_assignment_list_non_numeric_score_is_graded():
     (item,) = parse_assignments(_list_html("A"), course_id="1", now=NOW)
     assert item.status == AssignmentStatus.GRADED
     assert item.score is None
 
 
-def test_homework_list_fraction_score_is_graded():
+def test_assignment_list_fraction_score_is_graded():
     (item,) = parse_assignments(_list_html("85 / 100"), course_id="1", now=NOW)
     assert item.status == AssignmentStatus.GRADED
     assert item.score is None
 
 
 @pytest.mark.parametrize("due", ["-", "尚未開放", ""])
-def test_homework_list_odd_due_cell_keeps_row(due, caplog):
+def test_assignment_list_odd_due_cell_keeps_row(due, caplog):
     html = _list_html("-").replace("<td>10-02 00:00</td>", f"<td>{due}</td>")
     (item,) = parse_assignments(html, course_id="1", now=NOW)
     assert item.id == "9"
@@ -149,20 +149,20 @@ def test_homework_list_odd_due_cell_keeps_row(due, caplog):
         assert "尚未開放" in caplog.text
 
 
-def test_homework_detail_missing_title():
+def test_assignment_detail_missing_title():
     html = """<a href="/course/homeworkList/5">作業</a>
 <div class="app-course_homework-show"><div class="fs-page-header"></div></div>"""
     with pytest.raises(ValueError, match="title"):
         parse_assignment_detail(html, "1")
 
 
-def test_homework_list_inline_space_between_elements_kept():
+def test_assignment_list_inline_space_between_elements_kept():
     html = _list_html("-").replace("<td>10-02 00:00</td>", "<td>2026-10-02 <span>12:00</span></td>")
     (item,) = parse_assignments(html, course_id="1", now=NOW)
     assert item.due_at == datetime(2026, 10, 2, 12, 0, tzinfo=TAIPEI)
 
 
-def test_homework_list_title_words_not_glued():
+def test_assignment_list_title_words_not_glued():
     html = _list_html("-").replace(
         '<span class="text">HW</span>', '<span class="text">Final <b>Project</b> Report</span>'
     )
@@ -179,13 +179,13 @@ def _list_html_no_score_column(comment: str) -> str:
 </tr></tbody></table>"""
 
 
-def test_homework_list_header_without_score_column_does_not_fall_back():
+def test_assignment_list_header_without_score_column_does_not_fall_back():
     (item,) = parse_assignments(_list_html_no_score_column("寫得很好"), course_id="1", now=NOW)
     assert item.score is None
     assert item.status == AssignmentStatus.NOT_SUBMITTED
 
 
-def test_homework_list_header_without_score_column_still_submitted():
+def test_assignment_list_header_without_score_column_still_submitted():
     html = _list_html_no_score_column("寫得很好").replace(
         "<td></td><td>寫得很好</td>", '<td><span class="fa-check"></span></td><td>寫得很好</td>'
     )
@@ -193,7 +193,7 @@ def test_homework_list_header_without_score_column_still_submitted():
     assert item.status == AssignmentStatus.SUBMITTED
 
 
-def test_homework_list_without_thead_uses_default_columns():
+def test_assignment_list_without_thead_uses_default_columns():
     html = _list_html("95")
     html = html[: html.index("<thead>")] + html[html.index("</thead>") + len("</thead>") :]
     (item,) = parse_assignments(html, course_id="1", now=NOW)
@@ -209,12 +209,12 @@ def _detail_html(content: str = "", extra: str = "") -> str:
 <dt>說明</dt><dd>{content}</dd>{extra}</dl></div></div>"""
 
 
-def test_homework_detail_inline_formatting_stays_on_one_line():
+def test_assignment_detail_inline_formatting_stays_on_one_line():
     html = _detail_html('請 <b>準時</b> 繳交 <a href="/x">連結</a> <span>謝謝</span>')
     assert parse_assignment_detail(html, "1").content == "請 準時 繳交 連結 謝謝"
 
 
-def test_homework_detail_block_boundaries_break_lines():
+def test_assignment_detail_block_boundaries_break_lines():
     html = _detail_html(
         "<p>第一段 <b>粗體</b></p><div>第二段</div><ul><li>甲</li><li>乙</li></ul>"
         "第三行<br>第四行<h3>標題</h3>"
@@ -224,12 +224,12 @@ def test_homework_detail_block_boundaries_break_lines():
     )
 
 
-def test_homework_detail_course_id_falls_back_to_course_link():
+def test_assignment_detail_course_id_falls_back_to_course_link():
     html = _detail_html().replace("/course/homeworkList/5", "/course/7")
     assert parse_assignment_detail(html, "1").course_id == "7"
 
 
-def test_homework_detail_malformed_fields_return_none():
+def test_assignment_detail_malformed_fields_return_none():
     extra = (
         "<dt>成績比重</dt><dd>很多</dd><dt>已繳交</dt><dd>尚無</dd>"
         "<dt>允許遲交</dt><dd>也許</dd><dt>繳交期限</dt><dd>不明</dd>"
@@ -241,7 +241,7 @@ def test_homework_detail_malformed_fields_return_none():
     assert a.due_at is None
 
 
-def test_homework_list_no_permission_page_raises():
+def test_assignment_list_no_permission_page_raises():
     html = "<html><body><div class='alert'>您沒有權限瀏覽此頁面</div></body></html>"
-    with pytest.raises(ValueError, match="Not a homework list page"):
+    with pytest.raises(ValueError, match="Not an assignment list page"):
         parse_assignments(html, course_id="1")

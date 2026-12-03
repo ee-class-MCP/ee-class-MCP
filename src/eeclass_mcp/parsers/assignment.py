@@ -1,4 +1,4 @@
-"""HTML parsers for NCU ee-class homework pages (list and detail)."""
+"""HTML parsers for NCU ee-class assignment pages (list and detail)."""
 
 import logging
 import re
@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 # Assignment.url is HttpUrl, so relative hrefs must be resolved against an absolute base.
 DEFAULT_BASE_URL = "https://ncueeclass.ncu.edu.tw"
 
-_HOMEWORK_HREF = re.compile(r"^/course/homework/(\d+)")
-_COURSE_HOMEWORK_LIST_HREF = re.compile(r"^/course/homeworkList/(\d+)")
+_ASSIGNMENT_HREF = re.compile(r"^/course/homework/(\d+)")
+_COURSE_ASSIGNMENT_LIST_HREF = re.compile(r"^/course/homeworkList/(\d+)")
 _COURSE_HREF = re.compile(r"^/course/(\d+)$")
 _NO_SCORE = {"", "-", "尚未批改"}
 
@@ -162,14 +162,14 @@ def parse_assignments(
     soup = BeautifulSoup(html, "lxml")
     table = soup.select_one("#homeworkListTable")
     if table is None:
-        raise ValueError("Not a homework list page: #homeworkListTable not found")
+        raise ValueError("Not an assignment list page: #homeworkListTable not found")
     columns = _column_map(table)
     assignments: list[Assignment] = []
 
     for row in table.select("tbody tr"):
         cells = row.find_all("td", recursive=False)
         link = row.select_one('a[href^="/course/homework/"]')
-        match = _HOMEWORK_HREF.match(str(link.get("href"))) if link else None
+        match = _ASSIGNMENT_HREF.match(str(link.get("href"))) if link else None
         if link is None or match is None:
             continue
 
@@ -215,7 +215,7 @@ def _parse_attachments(root: Tag, base_url: str) -> list[Attachment]:
 
 
 def _detail_course_id(soup: BeautifulSoup) -> str:
-    for pattern in (_COURSE_HOMEWORK_LIST_HREF, _COURSE_HREF):
+    for pattern in (_COURSE_ASSIGNMENT_LIST_HREF, _COURSE_HREF):
         for link in soup.select('a[href^="/course/"]'):
             if match := pattern.match(str(link.get("href"))):
                 return match.group(1)
@@ -247,16 +247,16 @@ def parse_assignment_detail(
     """Parse a single `/course/homework/{id}` page.
 
     The course id is read from the page's `/course/homeworkList/{id}` (or `/course/{id}`)
-    link; `ValueError` is raised if the page is not a homework page or has no such link.
+    link; `ValueError` is raised if the page is not an assignment page or has no such link.
     """
     soup = BeautifulSoup(html, "lxml")
     root = soup.select_one(".app-course_homework-show")
     if root is None:
-        raise ValueError("Not a homework page: .app-course_homework-show not found")
+        raise ValueError("Not an assignment page: .app-course_homework-show not found")
     course_id = _detail_course_id(soup)
     title = _text(root.select_one(".fs-page-header .title"))
     if title is None:
-        raise ValueError("Homework title not found: .fs-page-header .title is missing")
+        raise ValueError("Assignment title not found: .fs-page-header .title is missing")
 
     fields = _detail_fields(root)
     content_el = fields.get("說明")
