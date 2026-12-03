@@ -17,20 +17,25 @@ _HOMEWORK_PAGE_MARKER = re.compile(r"""\bclass\s*=\s*["'][^"']*\bapp-course_home
 _LATEST_EVENT_MARKER = re.compile(r"""\bid\s*=\s*["']recentEventTable["']""")
 
 
-def _validate_id(value: int, name: str) -> int:
-    # bool is an int subclass, so True would otherwise slip through as id 1.
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+_ID_PATTERN = re.compile(r"[0-9]+")
+
+
+def _validate_id(value: str, name: str) -> str:
+    # IDs are ASCII digit strings (model standard v1). str.isdigit() is avoided because it also
+    # accepts full-width and other Unicode digits; the strict pattern blocks path injection
+    # such as "../1" or "1/2". int and bool are rejected rather than coerced.
+    if not isinstance(value, str) or not _ID_PATTERN.fullmatch(value):
+        raise ValueError(f"{name} must be a string of ASCII digits, got {value!r}")
     return value
 
 
-def homework_list_path(course_id: int) -> str:
-    """Path of one course's homework list page."""
+def homework_list_path(course_id: str) -> str:
+    """Path of one course's homework list page. ``course_id`` is an ASCII digit string."""
     return f"/course/homeworkList/{_validate_id(course_id, 'course_id')}"
 
 
-def homework_path(homework_id: int) -> str:
-    """Path of a single homework page."""
+def homework_path(homework_id: str) -> str:
+    """Path of a single homework page. ``homework_id`` is an ASCII digit string."""
     return f"/course/homework/{_validate_id(homework_id, 'homework_id')}"
 
 
@@ -49,14 +54,14 @@ async def _fetch_checked(
     return html
 
 
-async def fetch_homework_list_html(client: EeClassClient, course_id: int) -> str:
+async def fetch_homework_list_html(client: EeClassClient, course_id: str) -> str:
     """Fetch the homework list page HTML of a course."""
     return await _fetch_checked(
         client, homework_list_path(course_id), _HOMEWORK_LIST_MARKER, "a homework list page"
     )
 
 
-async def fetch_homework_html(client: EeClassClient, homework_id: int) -> str:
+async def fetch_homework_html(client: EeClassClient, homework_id: str) -> str:
     """Fetch the HTML of a single homework page."""
     return await _fetch_checked(
         client, homework_path(homework_id), _HOMEWORK_PAGE_MARKER, "a homework page"

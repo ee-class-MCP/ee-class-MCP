@@ -53,21 +53,23 @@ class FakeAuth:
 
 
 def test_path_builders() -> None:
-    assert homework_list_path(40286) == "/course/homeworkList/40286"
-    assert homework_path(72152) == "/course/homework/72152"
+    assert homework_list_path("40286") == "/course/homeworkList/40286"
+    assert homework_path("72152") == "/course/homework/72152"
     assert LATEST_EVENT_PATH == "/dashboard/latestEvent"
 
 
-@pytest.mark.parametrize("bad", [-1, True])
-def test_path_builders_reject_invalid_ids(bad: int) -> None:
-    with pytest.raises(ValueError):
-        homework_list_path(bad)
-    with pytest.raises(ValueError):
-        homework_path(bad)
+@pytest.mark.parametrize(
+    "bad", ["", "-1", "abc", "1/2", "../1", " 1", "１２", "1\n", 1, True, None]
+)
+def test_path_builders_reject_invalid_ids(bad: object) -> None:
+    with pytest.raises(ValueError, match="course_id"):
+        homework_list_path(bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="homework_id"):
+        homework_path(bad)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("course_id", [40286, 42511])
-async def test_fetch_homework_list_html(course_id: int) -> None:
+@pytest.mark.parametrize("course_id", ["40286", "42511"])
+async def test_fetch_homework_list_html(course_id: str) -> None:
     html = load_fixture(f"course_homeworkList_{course_id}.html")
     client = FakeClient(html)
     assert await fetch_homework_list_html(client, course_id) == html
@@ -77,7 +79,7 @@ async def test_fetch_homework_list_html(course_id: int) -> None:
 async def test_fetch_homework_html() -> None:
     html = load_fixture("course_homework_72152.html")
     client = FakeClient(html)
-    assert await fetch_homework_html(client, 72152) == html
+    assert await fetch_homework_html(client, "72152") == html
     assert client.requested == ["/course/homework/72152"]
 
 
@@ -91,9 +93,9 @@ async def test_fetch_latest_event_html() -> None:
 async def test_unexpected_page_raises() -> None:
     client = FakeClient(ERROR_PAGE)
     with pytest.raises(EeClassClientError):
-        await fetch_homework_list_html(client, 1)
+        await fetch_homework_list_html(client, "1")
     with pytest.raises(EeClassClientError):
-        await fetch_homework_html(client, 1)
+        await fetch_homework_html(client, "1")
     with pytest.raises(EeClassClientError):
         await fetch_latest_event_html(client)
 
@@ -129,7 +131,7 @@ async def test_fetch_with_real_client_sends_session_cookie() -> None:
     auth = FakeAuth()
     client, http = make_client(auth)
     try:
-        assert await fetch_homework_html(client, 72152) == html
+        assert await fetch_homework_html(client, "72152") == html
     finally:
         await client.close()
         await http.aclose()
@@ -153,7 +155,7 @@ async def test_fetch_relogins_once_on_session_expiry() -> None:
     auth = FakeAuth()
     client, http = make_client(auth)
     try:
-        assert await fetch_homework_html(client, 72152) == html
+        assert await fetch_homework_html(client, "72152") == html
     finally:
         await client.close()
         await http.aclose()
