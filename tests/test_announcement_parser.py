@@ -41,11 +41,11 @@ def test_list_fixture_full_fields():
     first, third = items[0], items[2]
     assert first.course_id == "40286"
     assert first.author == "使用者02"
-    assert first.published_at == datetime(2026, 11, 20, 23, 59, 59, tzinfo=TAIPEI)
+    assert first.published_at == datetime(2026, 11, 20, tzinfo=TAIPEI)
     assert first.published_at.utcoffset() == timedelta(hours=8)
-    assert str(first.url).startswith(f"{BASE}/bulletin/content/?id=174798&pageId=course.40286")
+    assert str(first.url) == f"{BASE}/course/bulletin/40286"
     assert third.author == "使用者03"
-    assert third.published_at == datetime(2026, 11, 17, 23, 59, 59, tzinfo=TAIPEI)
+    assert third.published_at == datetime(2026, 11, 17, tzinfo=TAIPEI)
     assert first.content is None
     assert first.attachments == []
 
@@ -53,17 +53,17 @@ def test_list_fixture_full_fields():
 def test_content_fixture():
     html = (FIXTURES / "bulletin_content.html").read_text(encoding="utf-8")
     ann = parse_announcement_content(
-        html, announcement_id="173919", course_id="41374", now=NOW, title="測試公告"
+        html, announcement_id="173919", course_id="41374", title="測試公告", now=NOW
     )
     assert ann.id == "173919"
     assert ann.course_id == "41374"
     assert ann.title == "測試公告"
     assert ann.author == "使用者35"
-    assert ann.published_at is None  # page only shows a bare "11-12" (no year or time)
+    assert ann.published_at == datetime(2026, 11, 12, tzinfo=TAIPEI)  # bare MM-DD, year from now
     assert ann.content is not None
     assert ann.content.startswith("測試公告內文 1")
     assert ann.content == "測試公告內文 1\n測試公告內文 2\n測試公告內文 3"
-    assert str(ann.url).startswith(f"{BASE}/bulletin/content/?id=173919")
+    assert str(ann.url) == f"{BASE}/course/bulletin/41374"
     assert ann.attachments == []
 
 
@@ -78,7 +78,7 @@ def test_content_attachments_inline():
     )
     ann = parse_announcement_content(html, "5", "7", title="T")
     assert ann.published_at == datetime(2026, 11, 12, 8, 30, tzinfo=TAIPEI)
-    assert str(ann.url) == f"{BASE}/bulletin/content/?id=5"
+    assert str(ann.url) == f"{BASE}/course/bulletin/7"
     assert len(ann.attachments) == 1
     att = ann.attachments[0]
     assert (att.id, att.filename, att.file_size) == ("99", "a.pdf", "1.5 MB")
@@ -112,9 +112,29 @@ def test_bad_date_logs_warning(caplog: pytest.LogCaptureFixture):
 def test_content_missing_title_raises():
     html = "<div class='bulletin-content'><div>x</div></div>"
     with pytest.raises(ValueError):
-        parse_announcement_content(html, "5", "7")
+        parse_announcement_content(html, "5", "7", title="  ")
 
 
 def test_content_not_announcement_raises():
     with pytest.raises(ValueError):
         parse_announcement_content("<p>x</p>", "5", "7", title="T")
+
+
+def test_no_output_url_leaks_auth():
+    list_html = (FIXTURES / "course_bulletin_40286.html").read_text(encoding="utf-8")
+    content_html = (FIXTURES / "bulletin_content.html").read_text(encoding="utf-8")
+    items = parse_announcements(list_html, course_id="40286", now=NOW)
+    items.append(parse_announcement_content(content_html, "173919", "41374", title="T", now=NOW))
+    for a in items:
+        assert "ajaxAuth" not in str(a.url)
+        assert "?" not in str(a.url)
+    assert all(str(a.url) == f"{BASE}/course/bulletin/40286" for a in items[:-1])
+
+
+def test_date_only_is_start_of_day_and_month_day_uses_now_year():
+    items = parse_announcements(_list_html(_row("1", "A", date="2026-11-20")), course_id="1")
+    assert items[0].published_at == datetime(2026, 11, 20, tzinfo=TAIPEI)
+    items = parse_announcements(_list_html(_row("1", "A", date="11-12")), "1", now=NOW)
+    assert items[0].published_at == datetime(2026, 11, 12, tzinfo=TAIPEI)
+    items = parse_announcements(_list_html(_row("1", "A", date="2026-11-20 08:30")), "1")
+    assert items[0].published_at == datetime(2026, 11, 20, 8, 30, tzinfo=TAIPEI)

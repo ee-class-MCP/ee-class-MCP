@@ -5,6 +5,12 @@ Two pages are involved:
 * ``/course/bulletin/{course_id}`` -- the announcement list (id, title, author, date, url).
 * ``/bulletin/content/?id=...`` -- a single announcement (body, attachments). This page has no
   title element, so the caller passes the title taken from the list.
+
+``Announcement.url`` is always the course announcement list (``/course/bulletin/{course_id}``).
+The per-announcement ``data-url`` carries an ``ajaxAuth`` token that acts as an access credential
+(requests without it get 403), so it must never end up in model output. Fetching one
+announcement's content therefore needs the ``data-url`` from the list HTML, which the model
+cannot carry.
 """
 
 import logging
@@ -17,25 +23,37 @@ from bs4 import BeautifulSoup, Tag
 from eeclass_mcp.models.announcement import Announcement
 from eeclass_mcp.models.attachment import Attachment
 
-from ._time import parse_ee_datetime
+from ._time import TAIPEI, parse_ee_datetime
 from .assignment import DEFAULT_BASE_URL
 
 logger = logging.getLogger(__name__)
 
 _BLANK_DATES = {"", "-"}
 _META_AUTHOR = re.compile(r"\bby\s+(.+?)\s*$", re.DOTALL)
-# Only forms parse_ee_datetime can handle; a bare "MM-DD" (as on the real page) has no year/time.
 _META_DATE = re.compile(
-    r"公告日期:?\s*(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2})"
+    r"公告日期:?\s*(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?)"
 )
 
 
+_DATE_ONLY = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+_MONTH_DAY = re.compile(r"^(\d{1,2})-(\d{1,2})$")
+
+
 def _lenient_datetime(text: str, now: datetime | None) -> datetime | None:
-    """Parse a date cell; blank or ``-`` gives None, unparseable gives None plus a warning."""
+    """Parse a publish date; blank or ``-`` gives None, unparseable gives None plus a warning.
+
+    Date-only values mean the start of that day (00:00:00), unlike deadlines.
+    """
     value = text.strip()
     if value in _BLANK_DATES:
         return None
     try:
+        if m := _DATE_ONLY.match(value):
+            year, month, day = (int(g) for g in m.groups())
+            return datetime(year, month, day, tzinfo=TAIPEI)
+        if m := _MONTH_DAY.match(value):
+            year = (now or datetime.now(TAIPEI)).astimezone(TAIPEI).year
+            return datetime(year, int(m.group(1)), int(m.group(2)), tzinfo=TAIPEI)
         return parse_ee_datetime(value, now=now)
     except ValueError:
         logger.warning("Could not parse announcement date %r; leaving published_at empty.", value)
@@ -71,6 +89,7 @@ def parse_announcements(
     if table is None and soup.select_one(".mod_bulletin-list") is None:
         raise ValueError("Not an ee-class announcement list page.")
 
+    list_url = urljoin(base_url, f"/course/bulletin/{course_id}")
     announcements: list[Announcement] = []
     for row in soup.select("table#bulletinMgrTable tbody tr"):
         link = row.select_one("a.fs-bulletin-item")
@@ -86,7 +105,7 @@ def parse_announcements(
                 title=title,
                 author=_cell_text(row, "col-name") or None,
                 published_at=_lenient_datetime(_cell_text(row, "col-date"), now),
-                url=urljoin(base_url, data_url),
+                url=list_url,
             )
         )
     return announcements
@@ -116,13 +135,14 @@ def parse_announcement_content(
     html: str,
     announcement_id: str,
     course_id: str,
+    *,
+    title: str,
     base_url: str = DEFAULT_BASE_URL,
     now: datetime | None = None,
-    title: str | None = None,
 ) -> Announcement:
     """Parse a single announcement page (``/bulletin/content/?id=...``).
 
-    The page itself carries no title, so ``title`` (from the list) is required in practice.
+    The page itself carries no title, so the caller passes ``title`` from the list.
 
     Raises:
         ValueError: if no title is available or the page is not an announcement.
@@ -131,9 +151,9 @@ def parse_announcement_content(
     body = soup.select_one(".bulletin-content")
     if body is None:
         raise ValueError("Not an ee-class announcement content page.")
-    resolved_title = (title or "").strip()
+    resolved_title = title.strip()
     if not resolved_title:
-        raise ValueError("Announcement title not found; pass the title from the list page.")
+        raise ValueError("Announcement title must not be empty.")
 
     lines = [line.strip() for line in body.get_text("\n").splitlines()]
     content = "\n".join(line for line in lines if line) or None
@@ -148,9 +168,7 @@ def parse_announcement_content(
         if m := _META_DATE.search(meta_text):
             published_at = _lenient_datetime(m.group(1), now)
 
-    canonical = soup.select_one("link[rel=canonical]")
-    href = str(canonical.get("href", "")).strip() if canonical else ""
-    url = urljoin(base_url, href or f"/bulletin/content/?id={announcement_id}")
+    url = urljoin(base_url, f"/course/bulletin/{course_id}")
 
     return Announcement(
         id=announcement_id,
