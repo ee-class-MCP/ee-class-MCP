@@ -1,15 +1,19 @@
 """HTML parsers for NCU ee-class course lists.
 
-- ``parse_courses``: ``/dashboard``. Each current-semester course is a ``.fs-imageEx`` card
-  whose ``.fs-hint`` lines read ``老師: A, B``, ``班級: ...`` and ``代碼: CE3006*``. The page
-  has no semester label, so ``semester`` stays None.
+- ``parse_courses``: ``/dashboard``. The 我的課程 block (``.app-dashboard-show``) holds one
+  ``.fs-imageEx`` card per current-semester course, whose ``.fs-hint`` lines read
+  ``老師: A, B``, ``班級: ...`` and ``代碼: CE3006*``. The page has no semester label, so
+  ``semester`` stays None. Use ``parse_history_courses`` when the semester is needed.
 - ``parse_history_courses``: ``/dashboard/historyCourse``. ``table#myCourseHistoryTable``
   lists every semester with 學期 (e.g. ``1151``), 課程代碼, 課程名稱 and 教師 columns.
+
+Both raise ``ValueError`` when given another page (an error page, the login page after the
+session expired, ...), so such pages are not mistaken for "no courses".
 """
 
 import logging
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
@@ -19,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 # Course.url is HttpUrl, so relative hrefs must be resolved against an absolute base.
 DEFAULT_BASE_URL = "https://ncueeclass.ncu.edu.tw"
+
+# The 我的課程 module of /dashboard. Present even when the user has no course this semester.
+_DASHBOARD_MARKER = ".app-dashboard-show"
 
 _COURSE_HREF_RE = re.compile(r"/course/(\d+)/?")
 # ee-class separates co-instructors with ", "; also accept full-width separators.
@@ -45,9 +52,16 @@ def _split_instructors(text: str) -> list[str]:
 
 
 def _course_id(href: str) -> str | None:
-    """'/course/40286' -> '40286'; other links such as '/course/homework/1' -> None."""
-    match = _COURSE_HREF_RE.fullmatch(href.strip())
+    """'/course/40286' -> '40286'; other links such as '/course/homework/1' -> None.
+
+    Absolute URLs, query strings and fragments are accepted: only the path is checked.
+    """
+    match = _COURSE_HREF_RE.fullmatch(urlsplit(href.strip()).path)
     return match.group(1) if match else None
+
+
+def _course_url(base: str, course_id: str) -> str:
+    return urljoin(base, f"/course/{course_id}")
 
 
 def _clean(text: str) -> str:
@@ -55,12 +69,19 @@ def _clean(text: str) -> str:
 
 
 def parse_courses(html: str, base_url: str = DEFAULT_BASE_URL) -> list[Course]:
-    """Parse the current semester's course cards from the ee-class dashboard."""
+    """Parse the current semester's course cards from the ee-class dashboard.
+
+    Raises ValueError if the page is not the dashboard.
+    """
     soup = BeautifulSoup(html, "lxml")
+    block = soup.select_one(_DASHBOARD_MARKER)
+    if block is None:
+        raise ValueError(f"Not a dashboard page: {_DASHBOARD_MARKER} not found.")
+
     base = base_url or DEFAULT_BASE_URL
     courses: list[Course] = []
 
-    for card in soup.select("ul.clearfix > li .fs-imageEx"):
+    for card in block.select("ul.clearfix > li .fs-imageEx"):
         link_el = card.select_one(".fs-label a[href]") or card.select_one('a[href*="/course/"]')
         if link_el is None:
             continue
@@ -97,7 +118,7 @@ def parse_courses(html: str, base_url: str = DEFAULT_BASE_URL) -> list[Course]:
                 code=code,
                 name=name,
                 instructor=instructors,
-                url=urljoin(base, href),
+                url=_course_url(base, course_id),
             )
         )
 
@@ -114,7 +135,7 @@ def _cell_text(cell: Tag) -> str:
 def parse_history_courses(html: str, base_url: str = DEFAULT_BASE_URL) -> list[Course]:
     """Parse every semester's courses from ``/dashboard/historyCourse``, newest first.
 
-    Raises ValueError if the page has no course history table.
+    Raises ValueError if the page has no course history table or its columns are unknown.
     """
     soup = BeautifulSoup(html, "lxml")
     table = soup.select_one("table#myCourseHistoryTable")
@@ -152,7 +173,7 @@ def parse_history_courses(html: str, base_url: str = DEFAULT_BASE_URL) -> list[C
                 name=name,
                 instructor=_split_instructors(_cell_text(cells[index["instructor"]])),
                 semester=_cell_text(cells[index["semester"]]) or None,
-                url=urljoin(base, str(link["href"])),
+                url=_course_url(base, course_id),
             )
         )
 

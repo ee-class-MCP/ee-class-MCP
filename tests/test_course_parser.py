@@ -13,6 +13,8 @@ from eeclass_mcp.parsers.course import (
 )
 
 BASE_URL = "https://ncueeclass.ncu.edu.tw"
+# A page that is neither /dashboard nor /dashboard/historyCourse, e.g. after the session expired.
+LOGIN_PAGE = "<html><body class='body-index'><form id='login_form'></form></body></html>"
 
 
 def _load(name: str) -> str:
@@ -76,7 +78,11 @@ def _card(href: str, name: str, hints: list[str]) -> str:
 
 
 def _page(*cards: str) -> str:
-    return '<ul class="clearfix">' + "".join(cards) + "</ul>"
+    return (
+        '<div class="module app-dashboard app-dashboard-show"><ul class="clearfix">'
+        + "".join(cards)
+        + "</ul></div>"
+    )
 
 
 def test_card_without_code_is_skipped() -> None:
@@ -109,6 +115,42 @@ def test_custom_base_url() -> None:
 def test_card_with_non_course_link_is_skipped() -> None:
     html = _page(_card("/course/homework/5", "Homework", ["代碼: CE3006*"]))
     assert parse_courses(html) == []
+
+
+def test_absolute_or_decorated_course_links() -> None:
+    html = _page(
+        _card(f"{BASE_URL}/course/7?from=dashboard", "A", ["代碼: AA0001"]),
+        _card("/course/8/#top", "B", ["代碼: BB0001"]),
+    )
+    courses = parse_courses(html)
+    assert [(c.id, str(c.url)) for c in courses] == [
+        ("7", f"{DEFAULT_BASE_URL}/course/7"),
+        ("8", f"{DEFAULT_BASE_URL}/course/8"),
+    ]
+
+
+def test_dashboard_without_courses() -> None:
+    assert parse_courses(_page()) == []
+
+
+def test_cards_outside_the_course_block_are_ignored() -> None:
+    stray = '<ul class="clearfix">' + _card("/course/9", "Stray", ["代碼: XX0009"]) + "</ul>"
+    assert parse_courses(stray + _page()) == []
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        pytest.param(LOGIN_PAGE, id="login"),
+        pytest.param(_load("dashboard_historyCourse.html"), id="historyCourse"),
+        pytest.param(_load("dashboard_latestEvent.html"), id="latestEvent"),
+        pytest.param(_load("course_40286.html"), id="course"),
+    ],
+)
+def test_rejects_other_pages(html: str) -> None:
+    # Same contract as parse_history_courses: a wrong page is an error, not "no courses".
+    with pytest.raises(ValueError, match="dashboard"):
+        parse_courses(html)
 
 
 # --- /dashboard/historyCourse -------------------------------------------------------
@@ -179,9 +221,17 @@ def test_history_empty_table() -> None:
     assert parse_history_courses(_history_page('<tr><td colspan="4">沒有資料</td></tr>')) == []
 
 
-def test_history_rejects_other_pages() -> None:
+@pytest.mark.parametrize(
+    "html",
+    [
+        pytest.param(LOGIN_PAGE, id="login"),
+        pytest.param(_load("dashboard.html"), id="dashboard"),
+        pytest.param(_load("course_40286.html"), id="course"),
+    ],
+)
+def test_history_rejects_other_pages(html: str) -> None:
     with pytest.raises(ValueError, match="myCourseHistoryTable"):
-        parse_history_courses(_load("dashboard.html"))
+        parse_history_courses(html)
 
 
 def test_history_rejects_unknown_columns() -> None:
