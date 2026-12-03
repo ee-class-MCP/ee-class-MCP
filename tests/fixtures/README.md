@@ -16,6 +16,8 @@
 | `course_homeworkList_42511.html` | `/course/homeworkList/42511` | 作業列表（沒有資料） |
 | `course_homework_72152.html` | `/course/homework/72152` | 單一作業頁 |
 | `course_homework_75575.html` | `/course/homework/75575` | 單一作業頁 |
+| `course_examList_40286.html` | `/course/examList/40286` | 測驗列表（15 筆，分數含數字、`0`、`-`、小數） |
+| `course_exam_13556.html` | `/course/exam/13556` | 單一測驗頁（屬課程 40339） |
 
 首頁 `dashboard.html`（`/dashboard`）由 #9 提供，這裡不重複放。
 它和上面的檔案來自不同帳號，所以兩邊的課程清單不一定相同。
@@ -43,3 +45,9 @@
 
 公告標題、公告內文與作業說明已換成假文字（`測試公告 NN`、`測試公告內文 N`、`測試作業說明 N`）。
 課程名稱、作業名稱與教材名稱保留原文。
+
+`course_examList_40286.html` 與 `course_exam_13556.html` 由真實頁面縮減而成：
+列表頁只保留 `#examListTable` 整張表與最小 HTML 骨架；單一測驗頁只保留 body class、麵包屑（含課程連結）、標題區與測驗資訊 `dl`。
+頁首、側欄、script、style、meta、使用者名稱、token 與 `ajaxAuth` 等全部移除。
+測驗標題換成 `測試測驗 N`，說明換成 `測試測驗說明 1`，課名換成 `測試課程 A`；
+測驗與課程代號、日期時間、分數、成績比重、滿分與及格保留原值。
