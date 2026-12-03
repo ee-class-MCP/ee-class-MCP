@@ -50,9 +50,9 @@ BAD_IDS = ["", "-1", "abc", "1.5", "１２", "../1", "1/2", " 1", "1\n", 1, 1.5,
 async def test_fetch_rejects_invalid_ids(bad: object) -> None:
     client = FakeClient("")
     with pytest.raises(ValueError, match="course_id"):
-        await routes.fetch_homework_list_html(client, bad)  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="homework_id"):
-        await routes.fetch_homework_html(client, bad)  # type: ignore[arg-type]
+        await routes.fetch_assignment_list_html(client, bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="assignment_id"):
+        await routes.fetch_assignment_html(client, bad)  # type: ignore[arg-type]
     assert client.requested == []
 
 
@@ -63,17 +63,17 @@ async def test_fetch_rejects_invalid_ids(bad: object) -> None:
         (
             "course_homeworkList_40286.html",
             "/course/homeworkList/40286",
-            lambda c: routes.fetch_homework_list_html(c, "40286"),
+            lambda c: routes.fetch_assignment_list_html(c, "40286"),
         ),
         (
             "course_homeworkList_42511.html",
             "/course/homeworkList/42511",
-            lambda c: routes.fetch_homework_list_html(c, "42511"),
+            lambda c: routes.fetch_assignment_list_html(c, "42511"),
         ),
         (
             "course_homework_72152.html",
             "/course/homework/72152",
-            lambda c: routes.fetch_homework_html(c, "72152"),
+            lambda c: routes.fetch_assignment_html(c, "72152"),
         ),
         (
             "dashboard_latestEvent.html",
@@ -98,9 +98,9 @@ async def test_fetch_requests_expected_path(fixture: str, path: str, call) -> No
 async def test_unexpected_page_raises() -> None:
     client = FakeClient(ERROR_PAGE)
     with pytest.raises(EeClassClientError):
-        await routes.fetch_homework_list_html(client, "1")
+        await routes.fetch_assignment_list_html(client, "1")
     with pytest.raises(EeClassClientError):
-        await routes.fetch_homework_html(client, "1")
+        await routes.fetch_assignment_html(client, "1")
     with pytest.raises(EeClassClientError):
         await routes.fetch_latest_event_html(client)
 
@@ -136,7 +136,7 @@ async def test_fetch_with_real_client_sends_session_cookie() -> None:
     auth = FakeAuth()
     client, http = make_client(auth)
     try:
-        assert await routes.fetch_homework_html(client, "72152") == html
+        assert await routes.fetch_assignment_html(client, "72152") == html
     finally:
         await client.close()
         await http.aclose()
@@ -160,7 +160,7 @@ async def test_fetch_relogins_once_on_session_expiry() -> None:
     auth = FakeAuth()
     client, http = make_client(auth)
     try:
-        assert await routes.fetch_homework_html(client, "72152") == html
+        assert await routes.fetch_assignment_html(client, "72152") == html
     finally:
         await client.close()
         await http.aclose()

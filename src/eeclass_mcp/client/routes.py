@@ -13,8 +13,8 @@ logger = logging.getLogger(__name__)
 
 _LATEST_EVENT_PATH = "/dashboard/latestEvent"
 
-_HOMEWORK_LIST_MARKER = re.compile(r"""\bid\s*=\s*["']homeworkListTable["']""")
-_HOMEWORK_PAGE_MARKER = re.compile(r"""\bclass\s*=\s*["'][^"']*\bapp-course_homework-show\b""")
+_ASSIGNMENT_LIST_MARKER = re.compile(r"""\bid\s*=\s*["']homeworkListTable["']""")
+_ASSIGNMENT_PAGE_MARKER = re.compile(r"""\bclass\s*=\s*["'][^"']*\bapp-course_homework-show\b""")
 _LATEST_EVENT_MARKER = re.compile(r"""\bid\s*=\s*["']recentEventTable["']""")
 
 
@@ -30,14 +30,14 @@ def _validate_id(value: str, name: str) -> str:
     return value
 
 
-def _homework_list_path(course_id: str) -> str:
-    """Path of one course's homework list page. ``course_id`` is an ASCII digit string."""
+def _assignment_list_path(course_id: str) -> str:
+    """Path of one course's assignment list page. ``course_id`` is an ASCII digit string."""
     return f"/course/homeworkList/{_validate_id(course_id, 'course_id')}"
 
 
-def _homework_path(homework_id: str) -> str:
-    """Path of a single homework page. ``homework_id`` is an ASCII digit string."""
-    return f"/course/homework/{_validate_id(homework_id, 'homework_id')}"
+def _assignment_path(assignment_id: str) -> str:
+    """Path of a single assignment page. ``assignment_id`` is an ASCII digit string."""
+    return f"/course/homework/{_validate_id(assignment_id, 'assignment_id')}"
 
 
 async def _fetch_checked(
@@ -57,17 +57,17 @@ async def _fetch_checked(
     return html
 
 
-async def fetch_homework_list_html(client: EeClassClient, course_id: str) -> str:
-    """Fetch the homework list page HTML of a course."""
+async def fetch_assignment_list_html(client: EeClassClient, course_id: str) -> str:
+    """Fetch the assignment list page HTML of a course."""
     return await _fetch_checked(
-        client, _homework_list_path(course_id), _HOMEWORK_LIST_MARKER, "a homework list page"
+        client, _assignment_list_path(course_id), _ASSIGNMENT_LIST_MARKER, "an assignment list page"
     )
 
 
-async def fetch_homework_html(client: EeClassClient, homework_id: str) -> str:
-    """Fetch the HTML of a single homework page."""
+async def fetch_assignment_html(client: EeClassClient, assignment_id: str) -> str:
+    """Fetch the HTML of a single assignment page."""
     return await _fetch_checked(
-        client, _homework_path(homework_id), _HOMEWORK_PAGE_MARKER, "a homework page"
+        client, _assignment_path(assignment_id), _ASSIGNMENT_PAGE_MARKER, "an assignment page"
     )
 
 
