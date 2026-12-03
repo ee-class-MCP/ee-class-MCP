@@ -166,13 +166,18 @@ def parse_history_courses(html: str, base_url: str = DEFAULT_BASE_URL) -> list[C
             logger.warning("History course %s missing code or name; skipping.", course_id)
             continue
 
+        # check if the semester contains only digits; if not, save the semester as `None`.
+        semester_text = _cell_text(cells[index["semester"]]) or None
+        if semester_text and not semester_text.isdigit():
+            semester_text = None
+
         courses.append(
             Course(
                 id=course_id,
                 code=code,
                 name=name,
                 instructor=_split_instructors(_cell_text(cells[index["instructor"]])),
-                semester=_cell_text(cells[index["semester"]]) or None,
+                semester=semester_text,
                 url=_course_url(base, course_id),
             )
         )
