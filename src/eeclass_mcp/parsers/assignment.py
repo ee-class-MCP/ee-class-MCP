@@ -153,12 +153,16 @@ def parse_assignments(
     """Parse `/course/homeworkList/{course_id}` into assignments.
 
     `course_id` is supplied by the caller because the list page has no reliable course id.
-    `now` only matters for year-less dates (`MM-DD HH:MM`), which take the year of `now`.
+    `now` only matters for year-less dates (`MM-DD HH:MM`), which take the nearest year to `now`.
+
+    Raises:
+        ValueError: if `#homeworkListTable` is missing (e.g. a no-permission page). A table
+            that only holds a `noData` row is a valid empty list and returns `[]`.
     """
     soup = BeautifulSoup(html, "lxml")
     table = soup.select_one("#homeworkListTable")
     if table is None:
-        return []
+        raise ValueError("Not a homework list page: #homeworkListTable not found")
     columns = _column_map(table)
     assignments: list[Assignment] = []
 

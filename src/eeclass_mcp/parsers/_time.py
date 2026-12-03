@@ -12,8 +12,14 @@ _NO_YEAR = re.compile(r"^(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})$")
 def parse_ee_datetime(text: str, now: datetime | None = None) -> datetime:
     """Parse an ee-class date string into an aware datetime (+08:00).
 
-    Supported: ``YYYY-MM-DD HH:MM[:SS]``, ``MM-DD HH:MM`` (year taken from ``now``, per the
-    model standard) and ``YYYY-MM-DD`` (completed to 23:59:59).
+    Supported: ``YYYY-MM-DD HH:MM[:SS]``, ``MM-DD HH:MM`` and ``YYYY-MM-DD`` (completed to
+    23:59:59).
+
+    A year-less ``MM-DD HH:MM`` takes the year, among the years before, of and after ``now``,
+    that puts the result closest to ``now``. This corrects the model standard's "use the
+    current year" rule, which is wrong around New Year (e.g. on 12-30 a page showing
+    ``01-05`` means next year). Candidates that are not real dates (``02-29`` in a non-leap
+    year) are skipped.
 
     Raises:
         ValueError: if the text matches none of the formats or is not a real date.
@@ -36,7 +42,15 @@ def parse_ee_datetime(text: str, now: datetime | None = None) -> datetime:
         if m := _NO_YEAR.match(value):
             reference = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
             month, day, hour, minute = (int(g) for g in m.groups())
-            return datetime(reference.year, month, day, hour, minute, tzinfo=TAIPEI)
+            candidates: list[datetime] = []
+            for year in (reference.year - 1, reference.year, reference.year + 1):
+                try:
+                    candidates.append(datetime(year, month, day, hour, minute, tzinfo=TAIPEI))
+                except ValueError:
+                    continue
+            if not candidates:
+                raise ValueError("no valid year")
+            return min(candidates, key=lambda c: abs(c - reference))
     except ValueError as exc:
         raise ValueError(f"Invalid ee-class datetime: {text!r}") from exc
     raise ValueError(f"Unrecognised ee-class datetime format: {text!r}")

@@ -239,3 +239,9 @@ def test_homework_detail_malformed_fields_return_none():
     assert a.submitted_count is None
     assert a.allow_late is None
     assert a.due_at is None
+
+
+def test_homework_list_no_permission_page_raises():
+    html = "<html><body><div class='alert'>您沒有權限瀏覽此頁面</div></body></html>"
+    with pytest.raises(ValueError, match="Not a homework list page"):
+        parse_assignments(html, course_id="1")
