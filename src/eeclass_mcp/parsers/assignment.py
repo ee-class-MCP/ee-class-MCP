@@ -1,5 +1,6 @@
 """HTML parsers for NCU ee-class homework pages (list and detail)."""
 
+import logging
 import re
 from datetime import datetime
 from urllib.parse import urljoin
@@ -10,6 +11,8 @@ from eeclass_mcp.models.assignment import Assignment, AssignmentStatus
 from eeclass_mcp.models.attachment import Attachment
 
 from ._time import parse_ee_datetime
+
+logger = logging.getLogger(__name__)
 
 # Assignment.url is HttpUrl, so relative hrefs must be resolved against an absolute base.
 DEFAULT_BASE_URL = "https://ncueeclass.ncu.edu.tw"
@@ -41,7 +44,14 @@ def _cell(cells: list[Tag], index: int) -> Tag | None:
 
 
 def _opt_datetime(text: str | None, now: datetime | None) -> datetime | None:
-    return parse_ee_datetime(text, now) if text else None
+    """Lenient wrapper: one odd date cell must not break the whole page."""
+    if not text or text == "-":
+        return None
+    try:
+        return parse_ee_datetime(text, now)
+    except ValueError:
+        logger.warning("Unparseable ee-class date %r; leaving it as None.", text)
+        return None
 
 
 def _parse_score(text: str | None) -> float | None:
@@ -53,10 +63,13 @@ def _parse_score(text: str | None) -> float | None:
         return None
 
 
-def _list_status(submitted: bool, score: float | None) -> AssignmentStatus:
-    # List dates carry no year, so MISSED / NOT_STARTED are not derived here: doing so
-    # would need a clock and a guessed year.
-    if score is not None:
+def _is_graded(score_text: str | None) -> bool:
+    return score_text is not None and score_text not in _NO_SCORE
+
+
+def _list_status(submitted: bool, graded: bool) -> AssignmentStatus:
+    # DRAFTED is not derived: no fixture shows a draft, so its markup is unknown.
+    if graded:
         return AssignmentStatus.GRADED
     return AssignmentStatus.SUBMITTED if submitted else AssignmentStatus.NOT_SUBMITTED
 
@@ -99,7 +112,7 @@ def parse_assignments(
                 url=urljoin(base_url, str(link.get("href"))),
                 due_at=_opt_datetime(_text(_cell(cells, columns["期限"])), now),
                 score=score,
-                status=_list_status(submitted, score),
+                status=_list_status(submitted, _is_graded(score_text)),
                 course_id=course_id,
             )
         )
@@ -167,6 +180,9 @@ def parse_assignment_detail(
     if root is None:
         raise ValueError("Not a homework page: .app-course_homework-show not found")
     course_id = _detail_course_id(soup)
+    title = _text(root.select_one(".fs-page-header .title"))
+    if title is None:
+        raise ValueError("Homework title not found: .fs-page-header .title is missing")
 
     fields = _detail_fields(root)
     content_el = fields.get("說明")
@@ -175,7 +191,7 @@ def parse_assignment_detail(
     return Assignment(
         id=assignment_id,
         course_id=course_id,
-        title=_text(root.select_one(".fs-page-header .title")) or "",
+        title=title,
         url=urljoin(base_url, f"/course/homework/{assignment_id}"),
         due_at=_opt_datetime(_text(fields.get("繳交期限")), now),
         allow_late=_parse_allow_late(_text(fields.get("允許遲交"))),

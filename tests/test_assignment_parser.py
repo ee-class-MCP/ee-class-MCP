@@ -125,3 +125,32 @@ def test_homework_detail_missing_course_link():
 <div class="fs-page-header"><div class="title">T</div></div></div>"""
     with pytest.raises(ValueError, match="Course id"):
         parse_assignment_detail(html, "1")
+
+
+def test_homework_list_non_numeric_score_is_graded():
+    (item,) = parse_assignments(_list_html("A"), course_id="1", now=NOW)
+    assert item.status == AssignmentStatus.GRADED
+    assert item.score is None
+
+
+def test_homework_list_fraction_score_is_graded():
+    (item,) = parse_assignments(_list_html("85 / 100"), course_id="1", now=NOW)
+    assert item.status == AssignmentStatus.GRADED
+    assert item.score is None
+
+
+@pytest.mark.parametrize("due", ["-", "尚未開放", ""])
+def test_homework_list_odd_due_cell_keeps_row(due, caplog):
+    html = _list_html("-").replace("<td>10-02 00:00</td>", f"<td>{due}</td>")
+    (item,) = parse_assignments(html, course_id="1", now=NOW)
+    assert item.id == "9"
+    assert item.due_at is None
+    if due == "尚未開放":
+        assert "尚未開放" in caplog.text
+
+
+def test_homework_detail_missing_title():
+    html = """<a href="/course/homeworkList/5">作業</a>
+<div class="app-course_homework-show"><div class="fs-page-header"></div></div>"""
+    with pytest.raises(ValueError, match="title"):
+        parse_assignment_detail(html, "1")
