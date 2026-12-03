@@ -1,6 +1,7 @@
 """Tests for parsers.course against real (anonymized) /dashboard and history pages."""
 
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -14,9 +15,13 @@ from eeclass_mcp.parsers.course import (
 BASE_URL = "https://ncueeclass.ncu.edu.tw"
 
 
+def _load(name: str) -> str:
+    return (Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8")
+
+
 @pytest.fixture
-def courses(load_fixture) -> list[Course]:
-    return parse_courses(load_fixture("dashboard.html"), base_url=BASE_URL)
+def courses() -> list[Course]:
+    return parse_courses(_load("dashboard.html"), base_url=BASE_URL)
 
 
 def test_parses_every_course_card(courses: list[Course]) -> None:
@@ -110,8 +115,8 @@ def test_card_with_non_course_link_is_skipped() -> None:
 
 
 @pytest.fixture
-def history(load_fixture) -> list[Course]:
-    return parse_history_courses(load_fixture("dashboard_historyCourse.html"), base_url=BASE_URL)
+def history() -> list[Course]:
+    return parse_history_courses(_load("dashboard_historyCourse.html"), base_url=BASE_URL)
 
 
 def test_history_parses_every_row(history: list[Course]) -> None:
@@ -174,9 +179,9 @@ def test_history_empty_table() -> None:
     assert parse_history_courses(_history_page('<tr><td colspan="4">沒有資料</td></tr>')) == []
 
 
-def test_history_rejects_other_pages(load_fixture) -> None:
+def test_history_rejects_other_pages() -> None:
     with pytest.raises(ValueError, match="myCourseHistoryTable"):
-        parse_history_courses(load_fixture("dashboard.html"))
+        parse_history_courses(_load("dashboard.html"))
 
 
 def test_history_rejects_unknown_columns() -> None:
