@@ -1,14 +1,7 @@
 """Client layer (Playwright auth + httpx session & downloads)."""
 
+from . import routes
 from .auth import PlaywrightAuthProvider
-from .homework import (
-    LATEST_EVENT_PATH,
-    fetch_homework_html,
-    fetch_homework_list_html,
-    fetch_latest_event_html,
-    homework_list_path,
-    homework_path,
-)
 from .http_client import HttpxEeClassClient
 from .protocol import (
     AuthenticationError,
@@ -19,7 +12,6 @@ from .protocol import (
 )
 
 __all__ = [
-    "LATEST_EVENT_PATH",
     "AuthProvider",
     "AuthenticationError",
     "EeClassClient",
@@ -27,9 +19,5 @@ __all__ = [
     "HttpxEeClassClient",
     "PlaywrightAuthProvider",
     "SessionExpiredError",
-    "fetch_homework_html",
-    "fetch_homework_list_html",
-    "fetch_latest_event_html",
-    "homework_list_path",
-    "homework_path",
+    "routes",
 ]
