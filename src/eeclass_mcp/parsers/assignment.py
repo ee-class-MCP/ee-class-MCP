@@ -1,17 +1,21 @@
-"""HTML parsers for NCU ee-class homework pages (list, detail and latest events)."""
+"""HTML parsers for NCU ee-class homework pages (list and detail)."""
 
 import re
+from datetime import datetime
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
 
 from eeclass_mcp.models.assignment import Assignment, AssignmentStatus
-from eeclass_mcp.models.material import Attachment
+from eeclass_mcp.models.attachment import Attachment
+
+from ._time import parse_ee_datetime
 
 # Assignment.url is HttpUrl, so relative hrefs must be resolved against an absolute base.
 DEFAULT_BASE_URL = "https://ncueeclass.ncu.edu.tw"
 
 _HOMEWORK_HREF = re.compile(r"^/course/homework/(\d+)")
+_COURSE_HOMEWORK_LIST_HREF = re.compile(r"^/course/homeworkList/(\d+)")
 _COURSE_HREF = re.compile(r"^/course/(\d+)$")
 _NO_SCORE = {"", "-", "尚未批改"}
 
@@ -36,7 +40,20 @@ def _cell(cells: list[Tag], index: int) -> Tag | None:
     return cells[index] if index < len(cells) else None
 
 
-def _list_status(submitted: bool, score: str | None) -> AssignmentStatus:
+def _opt_datetime(text: str | None, now: datetime | None) -> datetime | None:
+    return parse_ee_datetime(text, now) if text else None
+
+
+def _parse_score(text: str | None) -> float | None:
+    if text is None or text in _NO_SCORE:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _list_status(submitted: bool, score: float | None) -> AssignmentStatus:
     # List dates carry no year, so MISSED / NOT_STARTED are not derived here: doing so
     # would need a clock and a guessed year.
     if score is not None:
@@ -45,9 +62,16 @@ def _list_status(submitted: bool, score: str | None) -> AssignmentStatus:
 
 
 def parse_assignments(
-    html: str, base_url: str = DEFAULT_BASE_URL, course_id: int | None = None
+    html: str,
+    course_id: str,
+    base_url: str = DEFAULT_BASE_URL,
+    now: datetime | None = None,
 ) -> list[Assignment]:
-    """Parse `/course/homeworkList/{course_id}` into assignments."""
+    """Parse `/course/homeworkList/{course_id}` into assignments.
+
+    `course_id` is supplied by the caller because the list page has no reliable course id.
+    `now` only matters for year-less dates (`MM-DD HH:MM`), which take the year of `now`.
+    """
     soup = BeautifulSoup(html, "lxml")
     table = soup.select_one("#homeworkListTable")
     if table is None:
@@ -63,9 +87,8 @@ def parse_assignments(
             continue
 
         title = _text(link.select_one("span.text")) or str(link.get("title") or "")
-        score = _text(_cell(cells, columns["分數"]))
-        if score in _NO_SCORE:
-            score = None
+        score_text = _text(_cell(cells, columns["分數"]))
+        score = _parse_score(score_text)
         submit_cell = _cell(cells, columns["繳交"])
         submitted = submit_cell is not None and submit_cell.select_one(".fa-check") is not None
 
@@ -74,8 +97,7 @@ def parse_assignments(
                 id=match.group(1),
                 title=title or link.get_text(strip=True),
                 url=urljoin(base_url, str(link.get("href"))),
-                open_at=_text(_cell(cells, columns["開放繳交"])),
-                due_at=_text(_cell(cells, columns["期限"])),
+                due_at=_opt_datetime(_text(_cell(cells, columns["期限"])), now),
                 score=score,
                 status=_list_status(submitted, score),
                 course_id=course_id,
@@ -105,56 +127,60 @@ def _parse_attachments(root: Tag, base_url: str) -> list[Attachment]:
     return attachments
 
 
+def _detail_course_id(soup: BeautifulSoup) -> str:
+    for pattern in (_COURSE_HOMEWORK_LIST_HREF, _COURSE_HREF):
+        for link in soup.select('a[href^="/course/"]'):
+            if match := pattern.match(str(link.get("href"))):
+                return match.group(1)
+    raise ValueError("Course id not found: no /course/homeworkList/{id} link on the page")
+
+
+def _parse_weight(text: str | None) -> float | None:
+    if text is None:
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*%", text)
+    return float(match.group(1)) / 100 if match else None
+
+
+def _parse_count(text: str | None) -> int | None:
+    match = re.match(r"(\d+)", text) if text else None
+    return int(match.group(1)) if match else None
+
+
+def _parse_allow_late(text: str | None) -> bool | None:
+    return {"是": True, "否": False}.get(text) if text else None
+
+
 def parse_assignment_detail(
-    html: str, assignment_id: str, base_url: str = DEFAULT_BASE_URL
+    html: str,
+    assignment_id: str,
+    base_url: str = DEFAULT_BASE_URL,
+    now: datetime | None = None,
 ) -> Assignment:
-    """Parse a single `/course/homework/{id}` page."""
+    """Parse a single `/course/homework/{id}` page.
+
+    The course id is read from the page's `/course/homeworkList/{id}` (or `/course/{id}`)
+    link; `ValueError` is raised if the page is not a homework page or has no such link.
+    """
     soup = BeautifulSoup(html, "lxml")
     root = soup.select_one(".app-course_homework-show")
     if root is None:
         raise ValueError("Not a homework page: .app-course_homework-show not found")
+    course_id = _detail_course_id(soup)
 
     fields = _detail_fields(root)
-    description_el = fields.get("說明")
-    description = "\n".join(description_el.stripped_strings) if description_el else None
+    content_el = fields.get("說明")
+    content = "\n".join(content_el.stripped_strings) if content_el else None
 
     return Assignment(
         id=assignment_id,
+        course_id=course_id,
         title=_text(root.select_one(".fs-page-header .title")) or "",
         url=urljoin(base_url, f"/course/homework/{assignment_id}"),
-        open_at=_text(fields.get("開放繳交")),
-        due_at=_text(fields.get("繳交期限")),
-        allow_late=_text(fields.get("允許遲交")) == "是",
-        weight=_text(fields.get("成績比重")),
-        description=description or None,
+        due_at=_opt_datetime(_text(fields.get("繳交期限")), now),
+        allow_late=_parse_allow_late(_text(fields.get("允許遲交"))),
+        weight=_parse_weight(_text(fields.get("成績比重"))),
+        submitted_count=_parse_count(_text(fields.get("已繳交"))),
+        content=content or None,
         attachments=_parse_attachments(root, base_url),
     )
-
-
-def parse_latest_events(html: str, base_url: str = DEFAULT_BASE_URL) -> list[Assignment]:
-    """Parse `/dashboard/latestEvent`, keeping only homework events."""
-    soup = BeautifulSoup(html, "lxml")
-    assignments: list[Assignment] = []
-
-    for row in soup.select("table tbody tr"):
-        links = row.select("a[href]")
-        date_el = row.select_one("td.col-date div")
-        if len(links) < 2 or date_el is None:
-            continue
-        hw_match = _HOMEWORK_HREF.match(str(links[0].get("href")))
-        course_match = _COURSE_HREF.match(str(links[1].get("href")))
-        if hw_match is None or course_match is None:
-            continue
-
-        assignments.append(
-            Assignment(
-                id=hw_match.group(1),
-                title=_text(links[0].select_one("span.text")) or links[0].get_text(strip=True),
-                url=urljoin(base_url, str(links[0].get("href"))),
-                course_id=int(course_match.group(1)),
-                course_name=_text(links[1].select_one("span.text")) or _text(links[1]),
-                due_at=str(date_el.get("title") or "") or _text(date_el),
-            )
-        )
-
-    return assignments

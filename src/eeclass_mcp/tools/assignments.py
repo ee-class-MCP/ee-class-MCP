@@ -20,7 +20,7 @@ async def get_course_assignments(ctx: Context, course_id: int) -> list[Assignmen
     app = get_app_context(ctx)
     # TODO(mcp-team): Confirm the exact ee-class course homework list path.
     html = await app.client.get_html(f"/course/homeworkList/{course_id}")
-    assignments = parse_assignments(html, base_url=app.settings.base_url)
+    assignments = parse_assignments(html, course_id=str(course_id), base_url=app.settings.base_url)
 
     logger.debug("Parsed %d assignments for course %d.", len(assignments), course_id)
     return assignments
