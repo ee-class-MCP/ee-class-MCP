@@ -1,9 +1,15 @@
-"""Tests for parsers.course against a real (anonymized) /dashboard page."""
+"""Tests for parsers.course against real (anonymized) /dashboard and history pages."""
+
+from collections import Counter
 
 import pytest
 
 from eeclass_mcp.models.course import Course
-from eeclass_mcp.parsers.course import DEFAULT_BASE_URL, parse_courses
+from eeclass_mcp.parsers.course import (
+    DEFAULT_BASE_URL,
+    parse_courses,
+    parse_history_courses,
+)
 
 BASE_URL = "https://ncueeclass.ncu.edu.tw"
 
@@ -93,3 +99,86 @@ def test_custom_base_url() -> None:
     html = _page(_card("/course/7", "Compiler", ["代碼: CE3006*"]))
     [course] = parse_courses(html, base_url="https://example.test")
     assert str(course.url) == "https://example.test/course/7"
+
+
+def test_card_with_non_course_link_is_skipped() -> None:
+    html = _page(_card("/course/homework/5", "Homework", ["代碼: CE3006*"]))
+    assert parse_courses(html) == []
+
+
+# --- /dashboard/historyCourse -------------------------------------------------------
+
+
+@pytest.fixture
+def history(load_fixture) -> list[Course]:
+    return parse_history_courses(load_fixture("dashboard_historyCourse.html"), base_url=BASE_URL)
+
+
+def test_history_parses_every_row(history: list[Course]) -> None:
+    assert len(history) == 48
+    assert len({c.id for c in history}) == 48
+    assert Counter(c.semester for c in history) == {
+        "1151": 9,
+        "1142": 9,
+        "1141": 8,
+        "1132": 11,
+        "1131": 11,
+    }
+
+
+def test_history_course_fields(history: list[Course]) -> None:
+    compiler = next(c for c in history if c.id == "40286")
+    assert compiler.model_dump(mode="json") == {
+        "id": "40286",
+        "code": "CE3006*",
+        "name": "編譯器 Compiler",
+        "instructor": ["鄭永斌", "洪慧儒"],
+        "semester": "1151",
+        "url": f"{BASE_URL}/course/40286",
+    }
+
+
+def test_history_current_semester_matches_dashboard(
+    history: list[Course], courses: list[Course]
+) -> None:
+    current = {c.id: c for c in history if c.semester == "1151"}
+    assert set(current) == {c.id for c in courses}
+    for course in courses:
+        assert current[course.id].model_copy(update={"semester": None}) == course
+
+
+def _history_page(
+    rows: str, headers: tuple[str, ...] = ("學期", "課程代碼", "課程名稱", "教師")
+) -> str:
+    head = "".join(f"<th>{h}</th>" for h in headers)
+    return (
+        f'<table id="myCourseHistoryTable"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
+def test_history_reads_columns_by_header() -> None:
+    row = '<tr><td><a href="/course/9">Golf</a></td><td>A, B</td><td>1142</td><td>PE2151*</td></tr>'
+    html = _history_page(row, headers=("課程名稱", "教師", "學期", "課程代碼"))
+    [course] = parse_history_courses(html)
+    assert (course.id, course.semester, course.code, course.instructor) == (
+        "9",
+        "1142",
+        "PE2151*",
+        ["A", "B"],
+    )
+    assert str(course.url) == f"{DEFAULT_BASE_URL}/course/9"
+
+
+def test_history_empty_table() -> None:
+    assert parse_history_courses(_history_page('<tr><td colspan="4">沒有資料</td></tr>')) == []
+
+
+def test_history_rejects_other_pages(load_fixture) -> None:
+    with pytest.raises(ValueError, match="myCourseHistoryTable"):
+        parse_history_courses(load_fixture("dashboard.html"))
+
+
+def test_history_rejects_unknown_columns() -> None:
+    with pytest.raises(ValueError, match="columns"):
+        parse_history_courses(_history_page("", headers=("Semester", "Code", "Name", "Teacher")))
