@@ -10,6 +10,7 @@ from eeclass_mcp.app_context import AppContext
 from eeclass_mcp.client.protocol import AuthenticationError, EeClassClient
 from eeclass_mcp.config import Settings
 from eeclass_mcp.models.auth import AuthStatus, LoginResult, LogoutResult
+from mcp.server.mcpserver.exceptions import ToolError
 from eeclass_mcp.tools.auth import get_auth_status, login, logout
 
 USERNAME = "112000000"
@@ -38,14 +39,24 @@ async def test_login_success(ctx, mock_client):
     assert result.success is True
     assert result.username == USERNAME
 
+async def test_login_empty_credentials(ctx, mock_client):
+    result = await login(ctx, "   ", PASSWORD)
+    assert result.success is False
+    mock_client.login.assert_not_awaited()   # 空帳號根本不該送去 client
 
 async def test_login_failure(ctx, mock_client):
+    # for invalid account or password input
     mock_client.login.side_effect = AuthenticationError("Invalid credentials")
 
-    result = await login(ctx, USERNAME, PASSWORD)  
+    result = await login(ctx, USERNAME, PASSWORD)
     assert result.success is False
     assert result.username == USERNAME
+    assert "Login failed: invalid username or password." in result.message.lower()
 
+async def test_login_unexpected_error_raises(ctx, mock_client):
+    mock_client.login.side_effect = RuntimeError("network down")
+    with pytest.raises(ToolError):
+        await login(ctx, USERNAME, PASSWORD)
 
 # ---------- logout ----------
 async def test_logout_success(ctx, mock_client):
@@ -54,12 +65,11 @@ async def test_logout_success(ctx, mock_client):
     mock_client.logout.assert_awaited_once()
     assert isinstance(result, LogoutResult)
     assert result.success is True
-
-
-async def test_logout_failure(ctx, mock_client):
-    mock_client.logout.side_effect = RuntimeError("boom")
-    result = await logout(ctx)
-    assert result.success is False
+    
+async def test_logout_unexpected_error_raises(ctx, mock_client):
+    mock_client.logout.side_effect = RuntimeError("network down")
+    with pytest.raises(ToolError):
+        await logout(ctx)
 
 
 # ---------- get_auth_status ----------
@@ -75,13 +85,10 @@ async def test_get_auth_status_logged_in(ctx, mock_client):
     assert result.credential_source == "runtime"
     assert result.username == USERNAME
 
-
 async def test_get_auth_status_error_falls_back_to_none(ctx, mock_client):
-    mock_client.get_auth_status.side_effect = RuntimeError("boom")
-    result = await get_auth_status(ctx)
-    assert result.authenticated is False
-    assert result.credential_source == "none"
-    assert result.username is None
+    mock_client.login.side_effect = RuntimeError("network down")
+    with pytest.raises(ToolError):
+        await get_auth_status(ctx)
 
 async def test_get_auth_status_logged_out(ctx, mock_client):
     expected = AuthStatus(authenticated=False, username=None, credential_source="none")
