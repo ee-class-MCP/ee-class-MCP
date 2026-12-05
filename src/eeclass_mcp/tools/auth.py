@@ -2,12 +2,13 @@ import logging
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from eeclass_mcp.client.protocol import AuthenticationError
 
 from eeclass_mcp.app_context import get_app_context
+from eeclass_mcp.client.protocol import AuthenticationError
 from eeclass_mcp.models.auth import AuthStatus, LoginResult, LogoutResult
 
 logger = logging.getLogger(__name__)
+
 
 async def login(ctx: Context, username: str, password: str) -> LoginResult:
     """Log in to eeclass with the user's credentials.
@@ -30,22 +31,30 @@ async def login(ctx: Context, username: str, password: str) -> LoginResult:
         otherwise; ``username`` is the stripped account name; ``message``
         is a short status description.
     """
-    username=username.strip()
+    username = username.strip()
     if not username or not password:
-        return LoginResult(success=False, username=username,
-                           message="Login failed: username and password are required.")
+        return LoginResult(
+            success=False,
+            username=username,
+            message="Login failed: username and password are required.",
+        )
     try:
         await get_app_context(ctx).client.login(username, password)
         return LoginResult(success=True, username=username, message="Login successful.")
     except AuthenticationError:
         # Wrong in account or password, make user check.
         logger.warning("Login rejected for user %s", username)
-        return LoginResult(success=False, username=username,
-                           message="Login failed: invalid username or password.")
+        return LoginResult(
+            success=False, username=username, message="Login failed: invalid username or password."
+        )
     except Exception as e:
         logger.error("Login failed for user %s: %s", username, type(e).__name__)
-        raise ToolError("Login could not be completed due to a server/client error. "
-                        "Do not ask the user to re-enter credentials.") from None
+        raise ToolError(
+            "Login could not be completed due to a server/client error. "
+            "Do not ask the user to re-enter credentials."
+        ) from None
+
+
 async def logout(ctx: Context) -> LogoutResult:
     """Log out of eeclass and end the current session.
 
@@ -62,11 +71,12 @@ async def logout(ctx: Context) -> LogoutResult:
         return LogoutResult(success=True, message="Logout successful")
     except Exception as e:
         logger.error("Logout failed: %s", type(e).__name__)
-        raise ToolError("Logout could not be completed due to a server/client error; "
+        raise ToolError(
+            "Logout could not be completed due to a server/client error; "
             "the session may still be active. Tell the user logout failed "
-            "and do not ask for credentials.""Logout could not be completed due to a server/client error; "
-            "the session may still be active. Tell the user logout failed "
-            "and do not ask for credentials.") from None
+            "and do not ask for credentials."
+        ) from None
+
 
 async def get_auth_status(ctx: Context) -> AuthStatus:
     """Check whether the server is currently logged in to eeclass.
@@ -90,8 +100,10 @@ async def get_auth_status(ctx: Context) -> AuthStatus:
         return get_app_context(ctx).client.get_auth_status()
     except Exception as e:
         logger.error("Get Auth Status failed: %s", type(e).__name__)
-        raise ToolError("Unable to get authentication status（system error)"
-                        "don't ask user to login again.") from None
+        raise ToolError(
+            "Unable to get authentication status(system error)don't ask user to login again."
+        ) from None
+
 
 def register(mcp: MCPServer) -> None:
     """Register authentication-related tools on the MCPServer."""

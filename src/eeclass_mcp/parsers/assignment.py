@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
-from eeclass_mcp.models.assignment import Assignment, AssignmentStatus
+from eeclass_mcp.models.assignment import Assignment
 
 
 def parse_assignments(html: str, base_url: str = "") -> list[Assignment]:

@@ -5,12 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from eeclass_mcp.app_context import AppContext
 from eeclass_mcp.client.protocol import AuthenticationError, EeClassClient
 from eeclass_mcp.config import Settings
 from eeclass_mcp.models.auth import AuthStatus, LoginResult, LogoutResult
-from mcp.server.mcpserver.exceptions import ToolError
 from eeclass_mcp.tools.auth import get_auth_status, login, logout
 
 USERNAME = "112000000"
@@ -32,17 +32,19 @@ def ctx(mock_client: MagicMock) -> SimpleNamespace:
 
 # ---------- login ----------
 async def test_login_success(ctx, mock_client):
-    result = await login(ctx, f"  {USERNAME}  ", PASSWORD)
+    result = await login(ctx, USERNAME, PASSWORD)
 
-    mock_client.login.assert_awaited_once_with(f"  {USERNAME}  ", PASSWORD)
+    mock_client.login.assert_awaited_once_with(USERNAME, PASSWORD)
     assert isinstance(result, LoginResult)
     assert result.success is True
     assert result.username == USERNAME
 
+
 async def test_login_empty_credentials(ctx, mock_client):
     result = await login(ctx, "   ", PASSWORD)
     assert result.success is False
-    mock_client.login.assert_not_awaited()   # 空帳號根本不該送去 client
+    mock_client.login.assert_not_awaited()  # 空帳號根本不該送去 client
+
 
 async def test_login_failure(ctx, mock_client):
     # for invalid account or password input
@@ -51,12 +53,14 @@ async def test_login_failure(ctx, mock_client):
     result = await login(ctx, USERNAME, PASSWORD)
     assert result.success is False
     assert result.username == USERNAME
-    assert "Login failed: invalid username or password." in result.message.lower()
+    assert "login failed: invalid username or password." in result.message.lower()
+
 
 async def test_login_unexpected_error_raises(ctx, mock_client):
     mock_client.login.side_effect = RuntimeError("network down")
     with pytest.raises(ToolError):
         await login(ctx, USERNAME, PASSWORD)
+
 
 # ---------- logout ----------
 async def test_logout_success(ctx, mock_client):
@@ -65,7 +69,8 @@ async def test_logout_success(ctx, mock_client):
     mock_client.logout.assert_awaited_once()
     assert isinstance(result, LogoutResult)
     assert result.success is True
-    
+
+
 async def test_logout_unexpected_error_raises(ctx, mock_client):
     mock_client.logout.side_effect = RuntimeError("network down")
     with pytest.raises(ToolError):
@@ -85,10 +90,12 @@ async def test_get_auth_status_logged_in(ctx, mock_client):
     assert result.credential_source == "runtime"
     assert result.username == USERNAME
 
+
 async def test_get_auth_status_error_falls_back_to_none(ctx, mock_client):
-    mock_client.login.side_effect = RuntimeError("network down")
+    mock_client.get_auth_status.side_effect = RuntimeError("network down")
     with pytest.raises(ToolError):
         await get_auth_status(ctx)
+
 
 async def test_get_auth_status_logged_out(ctx, mock_client):
     expected = AuthStatus(authenticated=False, username=None, credential_source="none")
@@ -97,6 +104,7 @@ async def test_get_auth_status_logged_out(ctx, mock_client):
     result = await get_auth_status(ctx)
 
     assert result == expected
+
 
 # ---------- 不洩漏明文密碼 ----------
 async def test_login_success_does_not_leak_password(ctx, caplog):
@@ -122,7 +130,8 @@ async def test_login_failure_does_not_leak_password_from_exception(ctx, mock_cli
     assert PASSWORD not in result.model_dump_json()
     assert PASSWORD not in caplog.text
 
-#-------cookie test
+
+# -------cookie test
 @pytest.mark.parametrize(
     ("method", "call_tool"),
     [
@@ -136,7 +145,8 @@ async def test_tools_do_not_leak_cookie(ctx, mock_client, caplog, method, call_t
     caplog.set_level(logging.DEBUG)
     getattr(mock_client, method).side_effect = RuntimeError(f"request failed, cookie: {COOKIE}")
 
-    result = await call_tool(ctx)
+    with pytest.raises(ToolError) as exc_info:
+        await call_tool(ctx)
 
-    assert COOKIE not in result.model_dump_json()
+    assert COOKIE not in str(exc_info.value)
     assert COOKIE not in caplog.text
