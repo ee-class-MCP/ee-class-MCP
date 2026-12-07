@@ -24,7 +24,7 @@ def server():
 async def test_auth_tools_registered(server):
     tools = await server.list_tools()
     names = {t.name for t in tools}
-    assert AUTH_TOOLS <= names
+    assert names >= AUTH_TOOLS
 
 
 async def test_auth_tools_have_descriptions(server):
@@ -36,9 +36,11 @@ async def test_auth_tools_have_descriptions(server):
 # ---------- Server instructions describe the auth workflow ----------
 def test_instructions_describe_auth_workflow(server):
     text = server.instructions or ""
-    for keyword in ["get_auth_status", "login", "logout", "credential_source"]:
+    for keyword in ["get_auth_status", "login", "logout", ".env"]:
         assert keyword in text, f"instructions missing '{keyword}'"
 
 
-def test_instructions_forbid_echoing_password(server):
-    assert "never echo the password" in (server.instructions or "").lower()
+def test_instructions_forbid_asking_for_credentials(server):
+    text = (server.instructions or "").lower()
+    assert "never ask the user for" in text
+    assert "password" in text

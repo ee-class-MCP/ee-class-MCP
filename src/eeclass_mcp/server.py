@@ -45,18 +45,19 @@ def create_server(
         name="eeclass-mcp",
         instructions=(
             "eeclass-mcp connects to National Central University's ee-class LMS on behalf of one "
-            "student."
+            "student. "
             "It can log in and out, browse courses, announcements, teaching materials, assignments,"
-            "quizzes/exams and discussion boards, download attachments, and submit assignments."
+            " download attachments. "
             "Auth:\n"
-            "- All tools share one ee-class session. If not logged in or a tool returns an "
-            "auth error, call get_auth_status to check, then ask the user for their student "
-            "ID and password and call login. Retry the failed tool once.\n"
-            "- Use only credentials the user gives in this chat. Never echo the password. "
-            "If login fails, ask the user to check their credentials instead of retrying.\n"
-            '- If credential_source is "env", don\'t ask for credentials.\n'
-            "- Call logout when the user asks to log out or clear their account. To switch "
-            "accounts: logout, then login."
+            "- Credentials are configured on the server (.env). Never ask the user for "
+            "their student ID, password, or session cookies, and never accept them if "
+            "the user pastes them in chat; tell them to put them in .env instead.\n"
+            "- All tools share one ee-class session and re-login automatically when it "
+            "expires. If a tool still returns an auth error, call get_auth_status; if "
+            "not authenticated, call login (no arguments) and retry the failed tool once.\n"
+            "- If login fails, relay its message to the user and stop; do not retry.\n"
+            "- Call logout only when the user asks to log out. To switch accounts, the "
+            "user edits .env and restarts the server."
         ),
         log_level=resolved_settings.log_level,
         lifespan=lifespan,

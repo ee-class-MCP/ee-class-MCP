@@ -18,48 +18,67 @@ PASSWORD = "S3cret-P@ssw0rd!"  # 夠特別的字串，方便檢查有沒有外�
 COOKIE = "PHPSESSID=fake0cookie0value0123456789"
 
 
+def _make_ctx(client, **settings_kwargs):
+    # _env_file=None: 不讀本機 .env，帳密由測試自己給
+    app = AppContext(settings=Settings(_env_file=None, **settings_kwargs), client=client)
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=app))
+
+
 @pytest.fixture
 def mock_client() -> MagicMock:
     return MagicMock(spec=EeClassClient)
 
 
 @pytest.fixture
-def ctx(mock_client: MagicMock) -> SimpleNamespace:
-    # _env_file=None：不要讀你本機的 .env，測試才不會受真實帳密影響
-    app = AppContext(settings=Settings(_env_file=None), client=mock_client)
-    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=app))
+def ctx(mock_client):
+    return _make_ctx(mock_client, username=USERNAME, password=PASSWORD)
+
+
+@pytest.fixture
+def ctx_no_creds(mock_client):
+    return _make_ctx(mock_client)
 
 
 # ---------- login ----------
 async def test_login_success(ctx, mock_client):
-    result = await login(ctx, USERNAME, PASSWORD)
-
+    result = await login(ctx)
     mock_client.login.assert_awaited_once_with(USERNAME, PASSWORD)
     assert isinstance(result, LoginResult)
     assert result.success is True
     assert result.username == USERNAME
 
 
-async def test_login_empty_credentials(ctx, mock_client):
-    result = await login(ctx, "   ", PASSWORD)
+async def test_login_missing_credentials(ctx_no_creds, mock_client):
+    result = await login(ctx_no_creds)
     assert result.success is False
-    mock_client.login.assert_not_awaited()  # 空帳號根本不該送去 client
+    assert ".env" in result.message
+    mock_client.login.assert_not_awaited()
+
+
+async def test_login_whitespace_username(mock_client):
+    ctx = _make_ctx(mock_client, username="   ", password=PASSWORD)
+    result = await login(ctx)
+    assert result.success is False
+    mock_client.login.assert_not_awaited()
 
 
 async def test_login_failure(ctx, mock_client):
     # for invalid account or password input
     mock_client.login.side_effect = AuthenticationError("Invalid credentials")
 
-    result = await login(ctx, USERNAME, PASSWORD)
+    result = await login(ctx)
+
+    assert isinstance(result, LoginResult)
     assert result.success is False
     assert result.username == USERNAME
-    assert "login failed: invalid username or password." in result.message.lower()
+    assert "rejected" in result.message.lower()
+    assert ".env" in result.message
 
 
 async def test_login_unexpected_error_raises(ctx, mock_client):
     mock_client.login.side_effect = RuntimeError("network down")
     with pytest.raises(ToolError):
-        await login(ctx, USERNAME, PASSWORD)
+        await login(ctx)
 
 
 # ---------- logout ----------
@@ -109,7 +128,7 @@ async def test_get_auth_status_logged_out(ctx, mock_client):
 # ---------- 不洩漏明文密碼 ----------
 async def test_login_success_does_not_leak_password(ctx, caplog):
     caplog.set_level(logging.DEBUG)
-    result = await login(ctx, USERNAME, PASSWORD)
+    result = await login(ctx)
     assert PASSWORD not in result.model_dump_json()
     assert PASSWORD not in caplog.text
 
@@ -117,7 +136,7 @@ async def test_login_success_does_not_leak_password(ctx, caplog):
 async def test_login_failure_does_not_leak_password(ctx, mock_client, caplog):
     caplog.set_level(logging.DEBUG)
     mock_client.login.side_effect = AuthenticationError("Invalid credentials")
-    result = await login(ctx, USERNAME, PASSWORD)
+    result = await login(ctx)
     assert PASSWORD not in result.model_dump_json()
     assert PASSWORD not in caplog.text
 
@@ -126,7 +145,7 @@ async def test_login_failure_does_not_leak_password_from_exception(ctx, mock_cli
     """最嚴格的情況：底層例外訊息本身就夾帶了密碼。"""
     caplog.set_level(logging.DEBUG)
     mock_client.login.side_effect = AuthenticationError(f"bad password: {PASSWORD}")
-    result = await login(ctx, USERNAME, PASSWORD)
+    result = await login(ctx)
     assert PASSWORD not in result.model_dump_json()
     assert PASSWORD not in caplog.text
 
@@ -135,7 +154,7 @@ async def test_login_failure_does_not_leak_password_from_exception(ctx, mock_cli
 @pytest.mark.parametrize(
     ("method", "call_tool"),
     [
-        ("login", lambda ctx: login(ctx, USERNAME, PASSWORD)),
+        ("login", lambda ctx: login(ctx)),
         ("logout", lambda ctx: logout(ctx)),
         ("get_auth_status", lambda ctx: get_auth_status(ctx)),
     ],

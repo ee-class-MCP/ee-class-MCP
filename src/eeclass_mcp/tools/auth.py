@@ -10,57 +10,64 @@ from eeclass_mcp.models.auth import AuthStatus, LoginResult, LogoutResult
 logger = logging.getLogger(__name__)
 
 
-async def login(ctx: Context, username: str, password: str) -> LoginResult:
-    """Log in to eeclass with the user's credentials.
+async def login(ctx: Context) -> LoginResult:
+    """Log in (or re-log in) to eeclass using the credentials configured on the server.
 
-    Call this tool when another tool returns a not-logged-in error, or when
-    the user asks to log in or switch accounts. Ask the user for their
-    username and password first; never guess or reuse credentials from
-    elsewhere.
-
-    Credentials are kept only in memory for the current process and are
-    never written to disk.
-
-    Args:
-        username: The user's eeclass account (student ID). Leading and
-            trailing whitespace is stripped.
-        password: The user's eeclass password.
+    Call this tool when another tool returns a not-logged-in / session-expired
+    error, or when the user asks to log in again. This tool takes no
+    arguments: credentials are read from the server configuration (.env),
+    never from the chat. Never ask the user for their student ID, password,
+    or session cookies.
 
     Returns:
         LoginResult: ``success`` is True if login succeeded, False
-        otherwise; ``username`` is the stripped account name; ``message``
-        is a short status description.
+        otherwise; ``username`` is the configured account name (empty if
+        not configured); ``message`` is a short status description telling
+        you what to tell the user.
     """
-    username = username.strip()
+    app = get_app_context(ctx)
+    username = app.settings.username.strip()
+    password = app.settings.password.get_secret_value()
+
     if not username or not password:
         return LoginResult(
             success=False,
             username=username,
-            message="Login failed: username and password are required.",
+            message=(
+                "Login failed: credentials are not configured on the server. "
+                "Tell the user to set EECLASS_USERNAME and EECLASS_PASSWORD in the "
+                ".env file, then restart the MCP server."
+            ),
         )
+
     try:
-        await get_app_context(ctx).client.login(username, password)
+        await app.client.login(username, password)
         return LoginResult(success=True, username=username, message="Login successful.")
     except AuthenticationError:
-        # Wrong in account or password, make user check.
         logger.warning("Login rejected for user %s", username)
         return LoginResult(
-            success=False, username=username, message="Login failed: invalid username or password."
+            success=False,
+            username=username,
+            message=(
+                "Login failed: the credentials in .env were rejected. Tell the user to "
+                "check EECLASS_USERNAME and EECLASS_PASSWORD in .env, then restart the "
+                "MCP server. Do not retry."
+            ),
         )
     except Exception as e:
         logger.error("Login failed for user %s: %s", username, type(e).__name__)
         raise ToolError(
             "Login could not be completed due to a server/client error. "
-            "Do not ask the user to re-enter credentials."
+            "Do not ask the user for credentials."
         ) from None
 
 
 async def logout(ctx: Context) -> LogoutResult:
     """Log out of eeclass and end the current session.
 
-    Call this tool when the user asks to log out, or before switching to a
-    different account. After logging out, other tools will return a
-    not-logged-in error until the login tool is called again.
+    Call this tool when the user asks to log out. To use a different account,
+    the user must change EECLASS_USERNAME / EECLASS_PASSWORD in .env and
+    restart the MCP server; never ask for credentials in chat.
 
     Returns:
         LogoutResult: ``success`` is True if the logout went through,
@@ -83,8 +90,9 @@ async def get_auth_status(ctx: Context) -> AuthStatus:
 
     Call this tool to check the login state before other tools are used,
     or when the user asks whether they are logged in. If ``authenticated``
-    is False, ask the user for their username and password and call the
-    login tool.
+    is False, call the login tool (it takes no arguments).
+    If login also fails, relay its message to the user.
+    Never ask the user for their password.
 
     This tool does not log in or change the session; it only reports the
     current state.
@@ -92,16 +100,17 @@ async def get_auth_status(ctx: Context) -> AuthStatus:
     Returns:
         AuthStatus: ``authenticated`` is True if a valid session exists;
         ``username`` is the logged-in student ID, or None if not logged in;
-         ``credential_source`` indicates where the current credentials came
-        from (``"runtime"`` = given via the login tool, ``"env"`` = loaded
-        from server config, ``"none"`` = no credentials).
+        ``credential_source`` indicates where the current credentials came
+        from (``"env"`` = loaded from server config, ``"none"`` = no
+        credentials). It is informational only; never ask the user for
+        credentials based on it.
     """
     try:
         return get_app_context(ctx).client.get_auth_status()
     except Exception as e:
         logger.error("Get Auth Status failed: %s", type(e).__name__)
         raise ToolError(
-            "Unable to get authentication status(system error)don't ask user to login again."
+            "Unable to get authentication status(system error). Don't ask user to log in again."
         ) from None
 
 
