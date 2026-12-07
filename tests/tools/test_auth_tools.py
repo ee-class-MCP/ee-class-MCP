@@ -110,7 +110,7 @@ async def test_get_auth_status_logged_in(ctx, mock_client):
     assert result.username == USERNAME
 
 
-async def test_get_auth_status_error_falls_back_to_none(ctx, mock_client):
+async def test_get_auth_status_unexpected_error_raises(ctx, mock_client):
     mock_client.get_auth_status.side_effect = RuntimeError("network down")
     with pytest.raises(ToolError):
         await get_auth_status(ctx)
