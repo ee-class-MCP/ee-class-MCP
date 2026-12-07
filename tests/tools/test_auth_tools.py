@@ -99,14 +99,14 @@ async def test_logout_unexpected_error_raises(ctx, mock_client):
 # ---------- get_auth_status ----------
 async def test_get_auth_status_logged_in(ctx, mock_client):
     mock_client.get_auth_status.return_value = AuthStatus(
-        authenticated=True, username=USERNAME, credential_source="runtime"
+        authenticated=True, username=USERNAME, credential_source="env"
     )
 
     result = await get_auth_status(ctx)
 
     mock_client.get_auth_status.assert_called_once()
     assert result.authenticated is True
-    assert result.credential_source == "runtime"
+    assert result.credential_source == "env"
     assert result.username == USERNAME
 
 
