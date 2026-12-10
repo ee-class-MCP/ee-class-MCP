@@ -5,7 +5,7 @@ import logging
 from mcp.server.mcpserver import Context, MCPServer
 
 from eeclass_mcp.app_context import get_app_context
-from eeclass_mcp.models.assignment import Assignment
+from eeclass_mcp.models.assignment import Assignment, AssignmentStatus
 from eeclass_mcp.parsers.assignment import parse_assignments
 
 logger = logging.getLogger(__name__)
