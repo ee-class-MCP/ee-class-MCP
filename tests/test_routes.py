@@ -78,7 +78,12 @@ async def test_fetch_rejects_invalid_ids(bad: object) -> None:
         (
             "dashboard_latestEvent.html",
             "/dashboard/latestEvent",
-            lambda c: routes.fetch_latest_event_html(c),
+            lambda c: routes.fetch_latest_event_list_html(c),
+        ),
+        (
+            "dashboard_latestEvent_empty.html",
+            "/dashboard/latestEvent",
+            lambda c: routes.fetch_latest_event_list_html(c),
         ),
     ],
 )
@@ -102,7 +107,7 @@ async def test_unexpected_page_raises() -> None:
     with pytest.raises(EeClassClientError):
         await routes.fetch_assignment_html(client, "1")
     with pytest.raises(EeClassClientError):
-        await routes.fetch_latest_event_html(client)
+        await routes.fetch_latest_event_list_html(client)
 
 
 @pytest.mark.parametrize(
@@ -118,7 +123,7 @@ async def test_latest_event_rejects_other_table_pages(fixture: str) -> None:
     # These pages also contain a <table>, so only the recentEventTable id identifies the page.
     client = FakeClient(load_fixture(fixture))
     with pytest.raises(EeClassClientError):
-        await routes.fetch_latest_event_html(client)
+        await routes.fetch_latest_event_list_html(client)
 
 
 def make_client(auth: FakeAuth) -> tuple[HttpxEeClassClient, httpx.AsyncClient]:

@@ -6,6 +6,7 @@
 | 檔案 | 路徑 | 內容 |
 |---|---|---|
 | `dashboard_latestEvent.html` | `/dashboard/latestEvent` | 近期事件（作業與期限） |
+| `dashboard_latestEvent_empty.html` | `/dashboard/latestEvent` | 近期事件（沒有資料）。依 ee-class 空表格慣例（參考 `course_homeworkList_42511.html`）由上一檔推導，不是實際擷取；取得真實空白頁後要替換 |
 | `dashboard_latestBulletin.html` | `/dashboard/latestBulletin` | 最新公告 |
 | `course_40286.html` | `/course/40286` | 課程首頁 |
 | `course_material_40286.html` | `/course/material/40286` | 教材列表 |
