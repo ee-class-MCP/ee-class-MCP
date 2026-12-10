@@ -3,6 +3,7 @@
 from .announcement import Announcement
 from .assignment import Assignment, AssignmentStatus
 from .attachment import Attachment
+from .auth import AuthStatus, LoginResult, LogoutResult
 from .course import Course
 from .discussion import Discussion, DiscussionType, Post
 from .download import DownloadedFile
@@ -16,6 +17,9 @@ __all__ = [
     "Assignment",
     "AssignmentStatus",
     "Attachment",
+    "AuthStatus",
+    "LoginResult",
+    "LogoutResult",
     "Course",
     "Discussion",
     "DiscussionType",
