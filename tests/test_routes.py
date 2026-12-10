@@ -6,8 +6,9 @@ import httpx
 import pytest
 import respx
 
-from eeclass_mcp.client import EeClassClientError, HttpxEeClassClient, routes
+from eeclass_mcp.client import EeClassClient, EeClassClientError, HttpxEeClassClient, routes
 from eeclass_mcp.config import Settings
+from eeclass_mcp.models.auth import AuthStatus
 
 BASE_URL = "https://ncueeclass.ncu.edu.tw"
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -22,6 +23,15 @@ class FakeClient:
     def __init__(self, html: str) -> None:
         self.html = html
         self.requested: list[str] = []
+
+    async def login(self, username: str, password: str) -> None:
+        raise NotImplementedError
+
+    async def logout(self) -> None:
+        raise NotImplementedError
+
+    def get_auth_status(self) -> AuthStatus:
+        raise NotImplementedError
 
     async def get_html(self, path: str) -> str:
         self.requested.append(path)
@@ -41,6 +51,10 @@ class FakeAuth:
     async def login(self) -> dict[str, str]:
         self.calls += 1
         return {"PHPSESSID": "x"}
+
+
+def test_fake_client_matches_protocol() -> None:
+    assert isinstance(FakeClient(""), EeClassClient)
 
 
 BAD_IDS = ["", "-1", "abc", "1.5", "１２", "../1", "1/2", " 1", "1\n", 1, 1.5, True, None]
