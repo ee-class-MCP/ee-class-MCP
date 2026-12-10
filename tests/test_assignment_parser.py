@@ -95,8 +95,9 @@ def test_assignment_detail(name, hw_id, course_id, title, allow_late, due, weigh
     assert a.weight == pytest.approx(weight)
     assert a.submitted_count == count
     assert a.content
-    assert a.content.startswith("測試作業說明 1")
+    assert a.content.startswith("**測試作業說明 1**")
     assert "\n" in a.content
+    assert a.status is None
     assert a.attachments == []
 
 
@@ -211,17 +212,62 @@ def _detail_html(content: str = "", extra: str = "") -> str:
 
 def test_assignment_detail_inline_formatting_stays_on_one_line():
     html = _detail_html('請 <b>準時</b> 繳交 <a href="/x">連結</a> <span>謝謝</span>')
-    assert parse_assignment_detail(html, "1").content == "請 準時 繳交 連結 謝謝"
+    assert parse_assignment_detail(html, "1").content == f"請 **準時** 繳交 [連結]({BASE}/x) 謝謝"
 
 
 def test_assignment_detail_block_boundaries_break_lines():
-    html = _detail_html(
-        "<p>第一段 <b>粗體</b></p><div>第二段</div><ul><li>甲</li><li>乙</li></ul>"
-        "第三行<br>第四行<h3>標題</h3>"
-    )
+    html = _detail_html("<p>第一段 <b>粗體</b></p><div>第二段</div><h3>標題</h3><p>第四段</p>")
     assert parse_assignment_detail(html, "1").content == (
-        "第一段 粗體\n第二段\n甲\n乙\n第三行\n第四行\n標題"
+        "第一段 **粗體**\n\n第二段\n\n### 標題\n\n第四段"
     )
+
+
+def test_assignment_detail_content_markdown_list_and_image():
+    html = _detail_html('<ul><li>甲</li><li>乙</li></ul><img src="/p.png" alt="圖">')
+    content = parse_assignment_detail(html, "1").content
+    assert content is not None
+    assert "* 甲" in content
+    assert "* 乙" in content
+    assert f"![圖]({BASE}/p.png)" in content
+
+
+def test_assignment_detail_content_strips_ajax_auth_keeps_other_params():
+    html = _detail_html('<a href="/x?ajaxAuth=abc&id=1">Template</a>')
+    assert parse_assignment_detail(html, "1").content == f"[Template]({BASE}/x?id=1)"
+
+
+def test_assignment_detail_content_external_link_unchanged():
+    html = _detail_html('<a href="https://example.com/a?q=1">外部</a>')
+    assert parse_assignment_detail(html, "1").content == "[外部](https://example.com/a?q=1)"
+
+
+@pytest.mark.parametrize("name", ["course_homework_72152.html", "course_homework_75575.html"])
+def test_assignment_detail_fixture_content_has_no_ajax_auth(name):
+    a = parse_assignment_detail(_load(name), "1")
+    assert a.content
+    assert "ajaxAuth" not in a.content
+
+
+_DRAFT_NOTE = "<span>(作業編輯中，尚未繳交)</span>"
+
+
+def test_assignment_detail_draft_status_from_button_area_text():
+    html = _load("course_homework_75575.html").replace(
+        "<div   class='text-center fs-margin-default'   >",
+        f"<div   class='text-center fs-margin-default'   >{_DRAFT_NOTE}",
+    )
+    assert _DRAFT_NOTE in html
+    assert parse_assignment_detail(html, "75575").status == AssignmentStatus.DRAFTED
+
+
+@pytest.mark.parametrize("name", ["course_homework_72152.html", "course_homework_75575.html"])
+def test_assignment_detail_without_draft_note_has_no_status(name):
+    assert parse_assignment_detail(_load(name), "1").status is None
+
+
+def test_assignment_detail_draft_note_in_description_is_not_draft():
+    html = _detail_html("作業編輯中")
+    assert parse_assignment_detail(html, "1").status is None
 
 
 def test_assignment_detail_course_id_falls_back_to_course_link():

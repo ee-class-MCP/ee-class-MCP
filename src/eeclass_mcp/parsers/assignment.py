@@ -11,6 +11,7 @@ from bs4.element import Comment, Doctype
 from eeclass_mcp.models.assignment import Assignment, AssignmentStatus
 from eeclass_mcp.models.attachment import Attachment
 
+from ._html import html_to_markdown
 from ._time import parse_ee_datetime
 
 logger = logging.getLogger(__name__)
@@ -138,7 +139,7 @@ def _is_graded(score_text: str | None) -> bool:
 
 
 def _list_status(submitted: bool, graded: bool) -> AssignmentStatus:
-    # DRAFTED is not derived: no fixture shows a draft, so its markup is unknown.
+    # A draft cannot be seen on the list page; DRAFTED only comes from the detail page.
     if graded:
         return AssignmentStatus.GRADED
     return AssignmentStatus.SUBMITTED if submitted else AssignmentStatus.NOT_SUBMITTED
@@ -153,6 +154,9 @@ def parse_assignments(
     """Parse `/course/homeworkList/{course_id}` into assignments.
 
     `course_id` is supplied by the caller because the list page has no reliable course id.
+    A draft ("作業編輯中") is not visible in the list, so `status` is never DRAFTED here; that
+    state is only available from `parse_assignment_detail`.
+
     `now` only matters for year-less dates (`MM-DD HH:MM`), which take the nearest year to `now`.
 
     Raises:
@@ -248,6 +252,11 @@ def parse_assignment_detail(
 
     The course id is read from the page's `/course/homeworkList/{id}` (or `/course/{id}`)
     link; `ValueError` is raised if the page is not an assignment page or has no such link.
+
+    `content` is the description as Markdown (absolute URLs, `ajaxAuth` removed). `status` is
+    `DRAFTED` when the button area (`.text-center.fs-margin-default`) says "作業編輯中", and
+    `None` otherwise: the detail page does not show other states, and drafts are not visible
+    in the list page.
     """
     soup = BeautifulSoup(html, "lxml")
     root = soup.select_one(".app-course_homework-show")
@@ -260,7 +269,9 @@ def parse_assignment_detail(
 
     fields = _detail_fields(root)
     content_el = fields.get("說明")
-    content = "\n".join(_lines(content_el)) if content_el else None
+    content = html_to_markdown(content_el, base_url) if content_el else None
+    button_area = root.select_one(".text-center.fs-margin-default")
+    drafted = button_area is not None and "作業編輯中" in button_area.get_text()
 
     return Assignment(
         id=assignment_id,
@@ -271,6 +282,7 @@ def parse_assignment_detail(
         allow_late=_parse_allow_late(_text(fields.get("允許遲交"))),
         weight=_parse_weight(_text(fields.get("成績比重"))),
         submitted_count=_parse_count(_text(fields.get("已繳交"))),
-        content=content or None,
+        content=content,
+        status=AssignmentStatus.DRAFTED if drafted else None,
         attachments=_parse_attachments(root, base_url),
     )
