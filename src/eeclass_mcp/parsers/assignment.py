@@ -22,10 +22,11 @@ DEFAULT_BASE_URL = "https://ncueeclass.ncu.edu.tw"
 _ASSIGNMENT_HREF = re.compile(r"^/course/homework/(\d+)")
 _COURSE_ASSIGNMENT_LIST_HREF = re.compile(r"^/course/homeworkList/(\d+)")
 _COURSE_HREF = re.compile(r"^/course/(\d+)$")
+_FILE_HREF = re.compile(r"^/filedownload/(\d+)")
 _NO_SCORE = {"", "-", "尚未批改"}
 
 # Fallback positions in /course/homeworkList when the thead cannot be read.
-_DEFAULT_COLUMNS = {"名稱": 1, "開放繳交": 4, "期限": 5, "繳交": 6, "分數": 7}
+_DEFAULT_COLUMNS = {"名稱": 1, "期限": 5, "繳交": 6, "分數": 7}
 
 
 _BLOCK_TAGS = frozenset(
@@ -163,6 +164,7 @@ def parse_assignments(
         ValueError: if `#homeworkListTable` is missing (e.g. a no-permission page). A table
             that only holds a `noData` row is a valid empty list and returns `[]`.
     """
+    base = base_url or DEFAULT_BASE_URL
     soup = BeautifulSoup(html, "lxml")
     table = soup.select_one("#homeworkListTable")
     if table is None:
@@ -177,7 +179,9 @@ def parse_assignments(
         if link is None or match is None:
             continue
 
-        title = _text(link.select_one("span.text")) or str(link.get("title") or "")
+        title = _text(link.select_one("span.text")) or " ".join(
+            str(link.get("title") or "").split()
+        )
         score_text = _text(_cell(cells, columns.get("分數")))
         score = _parse_score(score_text)
         submit_cell = _cell(cells, columns.get("繳交"))
@@ -187,7 +191,7 @@ def parse_assignments(
             Assignment(
                 id=match.group(1),
                 title=title or _text(link) or "",
-                url=urljoin(base_url, str(link.get("href"))),
+                url=urljoin(base, str(link.get("href"))),
                 due_at=_opt_datetime(_text(_cell(cells, columns.get("期限"))), now),
                 score=score,
                 status=_list_status(submitted, _is_graded(score_text)),
@@ -211,10 +215,20 @@ def _parse_attachments(root: Tag, base_url: str) -> list[Attachment]:
     attachments: list[Attachment] = []
     for link in root.select('.fs-filelist a[href^="/filedownload/"]'):
         name = next(link.stripped_strings, None)
-        if name:
-            attachments.append(
-                Attachment(filename=name, download_url=urljoin(base_url, str(link.get("href"))))
+        if not name:
+            continue
+        href = str(link.get("href"))
+        id_match = _FILE_HREF.match(href)
+        hint = link.select_one(".fs-hint")
+        size = hint.get_text(strip=True).removeprefix("(").removesuffix(")").strip() if hint else ""
+        attachments.append(
+            Attachment(
+                id=id_match.group(1) if id_match else None,
+                filename=name,
+                download_url=urljoin(base_url, href),
+                file_size=size or None,
             )
+        )
     return attachments
 
 
@@ -258,6 +272,7 @@ def parse_assignment_detail(
     `None` otherwise: the detail page does not show other states, and drafts are not visible
     in the list page.
     """
+    base = base_url or DEFAULT_BASE_URL
     soup = BeautifulSoup(html, "lxml")
     root = soup.select_one(".app-course_homework-show")
     if root is None:
@@ -269,7 +284,7 @@ def parse_assignment_detail(
 
     fields = _detail_fields(root)
     content_el = fields.get("說明")
-    content = html_to_markdown(content_el, base_url) if content_el else None
+    content = html_to_markdown(content_el, base) if content_el else None
     button_area = root.select_one(".text-center.fs-margin-default")
     drafted = button_area is not None and "作業編輯中" in button_area.get_text()
 
@@ -277,12 +292,12 @@ def parse_assignment_detail(
         id=assignment_id,
         course_id=course_id,
         title=title,
-        url=urljoin(base_url, f"/course/homework/{assignment_id}"),
+        url=urljoin(base, f"/course/homework/{assignment_id}"),
         due_at=_opt_datetime(_text(fields.get("繳交期限")), now),
         allow_late=_parse_allow_late(_text(fields.get("允許遲交"))),
         weight=_parse_weight(_text(fields.get("成績比重"))),
         submitted_count=_parse_count(_text(fields.get("已繳交"))),
         content=content,
         status=AssignmentStatus.DRAFTED if drafted else None,
-        attachments=_parse_attachments(root, base_url),
+        attachments=_parse_attachments(root, base),
     )

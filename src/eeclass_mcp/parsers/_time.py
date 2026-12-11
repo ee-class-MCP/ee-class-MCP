@@ -40,7 +40,10 @@ def parse_ee_datetime(text: str, now: datetime | None = None) -> datetime:
                 tzinfo=TAIPEI,
             )
         if m := _NO_YEAR.match(value):
-            reference = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
+            current = now or datetime.now(TAIPEI)
+            if current.tzinfo is None:
+                current = current.replace(tzinfo=TAIPEI)
+            reference = current.astimezone(TAIPEI)
             month, day, hour, minute = (int(g) for g in m.groups())
             candidates: list[datetime] = []
             for year in (reference.year - 1, reference.year, reference.year + 1):

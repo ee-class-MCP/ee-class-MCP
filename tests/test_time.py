@@ -25,6 +25,14 @@ def test_no_year_uses_year_of_now():
     assert parse_ee_datetime("10-15 13:00", now=NOW) == datetime(2026, 10, 15, 13, 0, tzinfo=TAIPEI)
 
 
+def test_no_year_naive_now_is_treated_as_taipei():
+    naive = datetime(2026, 12, 30, 10, 0)
+    aware = datetime(2026, 12, 30, 10, 0, tzinfo=TAIPEI)
+    assert parse_ee_datetime("01-05 09:00", now=naive) == parse_ee_datetime(
+        "01-05 09:00", now=aware
+    )
+
+
 def test_no_year_default_now_is_aware():
     assert parse_ee_datetime("01-02 03:04").tzinfo is not None
 

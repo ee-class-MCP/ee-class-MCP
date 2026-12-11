@@ -101,19 +101,64 @@ def test_assignment_detail(name, hw_id, course_id, title, allow_late, due, weigh
     assert a.attachments == []
 
 
-def test_assignment_detail_attachments():
-    html = """<a href="/course/homeworkList/5">作業</a>
+_DETAIL_HEAD = """<a href="/course/homeworkList/5">作業</a>
 <div class="app-course_homework-show">
 <div class="fs-page-header"><div class="title">T</div></div>
-<div class="fs-filelist"><a href="/filedownload/1/a.pdf"><span> a.pdf </span><small>1MB</small></a>
-</div></div>"""
+<div class="fs-filelist">"""
+
+
+def test_assignment_detail_attachments():
+    html = (
+        _DETAIL_HEAD
+        + """<a href="/filedownload/2793904"><span class="text">7.pdf
+<span class="fs-hint">(1.5 MB)</span></span></a></div></div>"""
+    )
     a = parse_assignment_detail(html, "1")
     (att,) = a.attachments
-    assert att.filename == "a.pdf"
-    assert str(att.download_url) == f"{BASE}/filedownload/1/a.pdf"
+    assert att.id == "2793904"
+    assert att.filename == "7.pdf"
+    assert str(att.download_url) == f"{BASE}/filedownload/2793904"
+    assert att.file_size == "1.5 MB"
     assert a.content is None
     assert a.due_at is None
     assert a.allow_late is None
+
+
+def test_assignment_detail_attachment_without_size():
+    html = (
+        _DETAIL_HEAD
+        + """<a href="/filedownload/5"><span class="text">a.pdf</span></a>
+</div></div>"""
+    )
+    (att,) = parse_assignment_detail(html, "1").attachments
+    assert att.id == "5"
+    assert att.filename == "a.pdf"
+    assert att.file_size is None
+
+
+def test_assignment_list_empty_base_url_uses_default():
+    (item,) = parse_assignments(_list_html("-"), course_id="1", base_url="", now=NOW)
+    assert str(item.url).startswith("https://ncueeclass.ncu.edu.tw/")
+
+
+def test_assignment_detail_empty_base_url_uses_default():
+    html = (
+        _DETAIL_HEAD
+        + """<a href="/filedownload/5"><span class="text">a.pdf</span></a>
+</div></div>"""
+    )
+    a = parse_assignment_detail(html, "1", base_url="")
+    assert str(a.url).startswith("https://ncueeclass.ncu.edu.tw/")
+    assert str(a.attachments[0].download_url).startswith("https://ncueeclass.ncu.edu.tw/")
+
+
+def test_assignment_list_title_fallback_normalizes_whitespace():
+    html = _list_html("-").replace(
+        '<a href="/course/homework/9" title="HW"><span class="text">HW</span></a>',
+        '<a href="/course/homework/9" title="  My \n   HW  "></a>',
+    )
+    (item,) = parse_assignments(html, course_id="1", now=NOW)
+    assert item.title == "My HW"
 
 
 def test_assignment_detail_missing_root():
