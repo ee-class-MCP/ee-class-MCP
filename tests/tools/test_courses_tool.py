@@ -110,3 +110,16 @@ async def test_list_courses_semester_uses_contains():
 async def test_list_courses_semester_and_title():
     courses, _ = await call("list_courses", {"semester": "1151", "title": "compiler"})
     assert [c["name"] for c in courses] == ["編譯器 Compiler"]
+
+
+async def test_list_courses_semester_accepts_hyphen():
+    courses, _ = await call("list_courses", {"semester": "114-1"})
+    assert len(courses) == 8
+    assert {c["semester"] for c in courses} == {"1141"}
+
+
+async def test_list_courses_semester_without_digits_is_error():
+    server, _ = make_server()
+    async with Client(server) as client:
+        result = await client.call_tool("list_courses", {"semester": "上學期"})
+    assert result.is_error
