@@ -90,6 +90,11 @@ async def test_fetch_rejects_invalid_ids(bad: object) -> None:
             lambda c: routes.fetch_assignment_html(c, "72152"),
         ),
         (
+            "course_homework_75575.html",
+            "/course/homework/75575",
+            lambda c: routes.fetch_assignment_html(c, "75575"),
+        ),
+        (
             "dashboard_latestEvent.html",
             "/dashboard/latestEvent",
             lambda c: routes.fetch_latest_event_list_html(c),
