@@ -6,6 +6,7 @@
 | 檔案 | 路徑 | 內容 |
 |---|---|---|
 | `dashboard_latestEvent.html` | `/dashboard/latestEvent` | 近期事件（作業與期限） |
+| `dashboard_latestEvent_exam.html` | `/dashboard/latestEvent` | 近期事件（作業與考試；最小化＋去識別化，見下） |
 | `dashboard_latestBulletin.html` | `/dashboard/latestBulletin` | 最新公告 |
 | `course_40286.html` | `/course/40286` | 課程首頁 |
 | `course_material_40286.html` | `/course/material/40286` | 教材列表 |
@@ -43,3 +44,8 @@
 
 公告標題、公告內文與作業說明已換成假文字（`測試公告 NN`、`測試公告內文 N`、`測試作業說明 N`）。
 課程名稱、作業名稱與教材名稱保留原文。
+
+`dashboard_latestEvent_exam.html` 由另一個帳號的 `/dashboard/latestEvent` 縮減而成：
+只保留 `#recentEventTable` 整張表與最小 HTML 骨架，頁首、側欄、script、使用者名稱等全部移除。
+事件標題換成 `測試作業 N`、`測試考試 N`，課名換成 `測試課程 A`～`D`（同一門課同一個假名）；
+作業、考試、課程代號與日期時間保留原值。
