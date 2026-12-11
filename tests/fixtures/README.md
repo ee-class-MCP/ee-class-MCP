@@ -43,3 +43,29 @@
 
 公告標題、公告內文與作業說明已換成假文字（`測試公告 NN`、`測試公告內文 N`、`測試作業說明 N`）。
 課程名稱、作業名稱與教材名稱保留原文。
+
+## 檔案下載錯誤頁
+
+ee-class 有三種下載網址：
+
+| 路徑 | 出現在哪裡 |
+|---|---|---|
+| `/media/docDownload/<id>/?auth=…` | 能在網頁即可展開看的pdf檔 |
+| `/media/download/<id>/?auth=…` | 能在網頁即可展開看的ppt檔 |
+| `/filedownload/<id>` | 作業或教材的附件位置，必須下載才能展開看 |
+
+| 檔案 | 路徑 | 情況 | 狀態碼 | 內容 |
+|---|---|---|---|---|
+| `media_docDownload_not_found.html` | `/media/docDownload/99999999` | 媒體不存在 | 200 | 純文字 `媒體不存在` |
+| `media_download_not_found.html` | `/media/download/99999999` | 媒體不存在 | 200 | 純文字 `媒體不存在` |
+| `filedownload_not_found.html` | `/filedownload/99999999` | 檔案不存在 | 403 | 完整錯誤頁，`.errorMsg` 內為「檔案不存在」 |
+| `media_docDownload_forbidden.html` | `/media/docDownload/257408/` | 權限不足 | 200 | 純文字 `您的權限無法閱讀此頁面` |
+| `media_download_forbidden.html` | `/media/download/257408` | 權限不足 | 200 | 純文字 `此媒體未開放下載` |
+| `filedownload_forbidden.html` | `/filedownload/2793904` | 權限不足 | 403 | 完整錯誤頁，`.errorMsg` 內為「權限不足」 |
+
+### 寫下載程式時注意
+
+- `/media/download`、`/media/docDownload` 出錯時回傳 `200 OK`、`Content-Type: text/html; charset=UTF-8`，內容只有一行純文字，沒有 HTML 標籤。**不能只靠狀態碼判斷下載是否成功**，否則會把錯誤訊息存成檔案。
+- `/filedownload` 出錯時回傳 `403`，內容是完整的 ee-class 錯誤頁。「檔案不存在」和「權限不足」的頁面結構相同，`body` 的 class 都有 `body-layout-error`，只差在 `<title>` 與 `.errorMsg` 的文字。所以只看狀態碼分不出原因，要讀錯誤訊息。
+- `/media/docDownload` 的網址帶有 `auth` 參數，屬於登入憑證，不可寫進 log、fixture 或 issue。
+
