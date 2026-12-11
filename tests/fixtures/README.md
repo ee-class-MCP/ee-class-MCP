@@ -49,7 +49,7 @@
 ee-class 有三種下載網址：
 
 | 路徑 | 出現在哪裡 |
-|---|---|---|
+|---|---|
 | `/media/docDownload/<id>/?auth=…` | 能在網頁即可展開看的pdf檔 |
 | `/media/download/<id>/?auth=…` | 能在網頁即可展開看的ppt檔 |
 | `/filedownload/<id>` | 作業或教材的附件位置，必須下載才能展開看 |
