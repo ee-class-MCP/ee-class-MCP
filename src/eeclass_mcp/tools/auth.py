@@ -73,8 +73,11 @@ async def logout(ctx: Context) -> LogoutResult:
         LogoutResult: ``success`` is True if the logout went through,
         False otherwise; ``message`` contains a short status description.
     """
+
+    app = get_app_context(ctx)
+
     try:
-        await get_app_context(ctx).client.logout()
+        await app.client.logout()
         return LogoutResult(success=True, message="Logout successful")
     except Exception as e:
         logger.error("Logout failed: %s", type(e).__name__)
@@ -105,12 +108,15 @@ async def get_auth_status(ctx: Context) -> AuthStatus:
         credentials). It is informational only; never ask the user for
         credentials based on it.
     """
+    app = get_app_context(ctx)
+
     try:
-        return get_app_context(ctx).client.get_auth_status()
+        return app.client.get_auth_status()
     except Exception as e:
         logger.error("Get Auth Status failed: %s", type(e).__name__)
         raise ToolError(
-            "Unable to get authentication status(system error). Don't ask user to log in again."
+            "Unable to get authentication status (system error). "
+            "Do not ask the user for credentials."
         ) from None
 
 

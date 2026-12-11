@@ -56,14 +56,25 @@ async def test_login_missing_credentials(ctx_no_creds, mock_client):
 
 
 async def test_login_whitespace_username(mock_client):
+    # 有密碼但沒帳號
     ctx = _make_ctx(mock_client, username="   ", password=PASSWORD)
     result = await login(ctx)
     assert result.success is False
+    assert ".env" in result.message
+    mock_client.login.assert_not_awaited()
+
+
+async def test_login_empty_password(mock_client):
+    # 有帳號但密碼是空字串：應視為缺少憑證，不可呼叫底層 login
+    ctx = _make_ctx(mock_client, username=USERNAME, password="")
+    result = await login(ctx)
+    assert result.success is False
+    assert ".env" in result.message
     mock_client.login.assert_not_awaited()
 
 
 async def test_login_failure(ctx, mock_client):
-    # for invalid account or password input
+    # 有帳密，但都是錯的
     mock_client.login.side_effect = AuthenticationError("Invalid credentials")
 
     result = await login(ctx)
@@ -142,7 +153,7 @@ async def test_login_failure_does_not_leak_password(ctx, mock_client, caplog):
 
 
 async def test_login_failure_does_not_leak_password_from_exception(ctx, mock_client, caplog):
-    """最嚴格的情況：底層例外訊息本身就夾帶了密碼。"""
+    # 底層例外訊息本身就夾帶了密碼。
     caplog.set_level(logging.DEBUG)
     mock_client.login.side_effect = AuthenticationError(f"bad password: {PASSWORD}")
     result = await login(ctx)
@@ -160,7 +171,7 @@ async def test_login_failure_does_not_leak_password_from_exception(ctx, mock_cli
     ],
 )
 async def test_tools_do_not_leak_cookie(ctx, mock_client, caplog, method, call_tool):
-    """底層例外訊息夾帶 cookie 時，回傳值和 log 都不能出現它。"""
+    # 底層例外訊息夾帶 cookie 時，回傳值和 log 都不能出現它。
     caplog.set_level(logging.DEBUG)
     getattr(mock_client, method).side_effect = RuntimeError(f"request failed, cookie: {COOKIE}")
 

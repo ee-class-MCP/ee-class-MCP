@@ -47,7 +47,7 @@ def create_server(
             "eeclass-mcp connects to National Central University's ee-class LMS on behalf of one "
             "student. "
             "It can log in and out, browse courses, announcements, teaching materials, assignments,"
-            " download attachments. "
+            " and download attachments.\n\n"
             "Auth:\n"
             "- Credentials are configured on the server (.env). Never ask the user for "
             "their student ID, password, or session cookies, and never accept them if "
