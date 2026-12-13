@@ -292,8 +292,16 @@ def parse_assignment_detail(
     if score_box:
         score = float(score_box.get_text())
 
+    # check assignment status
+    status: AssignmentStatus | None = AssignmentStatus.NOT_SUBMITTED
+    is_drafted = root.select_one(".fs-text-notice.text-center") is not None
     button_area = root.select_one(".text-center.fs-margin-default")
-    drafted = button_area is not None and "作業編輯中" in button_area.get_text()
+    if score is not None:  # score found
+        status = AssignmentStatus.GRADED
+    elif is_drafted:
+        status = AssignmentStatus.DRAFTED
+    elif button_area and "修改我的作業" in button_area.get_text():
+        status = AssignmentStatus.SUBMITTED
 
     return Assignment(
         id=assignment_id,
@@ -305,7 +313,7 @@ def parse_assignment_detail(
         weight=_parse_weight(_text(fields.get("成績比重"))),
         submitted_count=_parse_count(_text(fields.get("已繳交"))),
         content=content,
-        status=AssignmentStatus.DRAFTED if drafted else None,
+        status=status,
         score=score,
         attachments=_parse_attachments(root, base),
     )
