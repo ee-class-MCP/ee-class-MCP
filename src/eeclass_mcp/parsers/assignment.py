@@ -285,6 +285,13 @@ def parse_assignment_detail(
     fields = _detail_fields(root)
     content_el = fields.get("說明")
     content = html_to_markdown(content_el, base) if content_el else None
+
+    # score
+    score = None
+    score_box = root.select_one(".fs-report.thin > .inline-block > .report > .number")
+    if score_box:
+        score = float(score_box.get_text())
+
     button_area = root.select_one(".text-center.fs-margin-default")
     drafted = button_area is not None and "作業編輯中" in button_area.get_text()
 
@@ -299,5 +306,6 @@ def parse_assignment_detail(
         submitted_count=_parse_count(_text(fields.get("已繳交"))),
         content=content,
         status=AssignmentStatus.DRAFTED if drafted else None,
+        score=score,
         attachments=_parse_attachments(root, base),
     )
