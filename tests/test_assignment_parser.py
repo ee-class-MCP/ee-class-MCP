@@ -287,23 +287,47 @@ def test_assignment_detail_content_external_link_unchanged():
     assert parse_assignment_detail(html, "1").content == "[外部](https://example.com/a?q=1)"
 
 
-@pytest.mark.parametrize("name", ["course_homework_72152.html", "course_homework_75575.html"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "course_homework_72152.html",
+        "course_homework_73959.html",
+        "course_homework_75167.html",
+        "course_homework_75575.html",
+        "course_homework_76598.html",
+    ],
+)
 def test_assignment_detail_fixture_content_has_no_ajax_auth(name):
     a = parse_assignment_detail(_load(name), "1")
-    assert a.content
-    assert "ajaxAuth" not in a.content
-
-
-_DRAFT_NOTE = '<div class="fs-text-notice text-center">(作業編輯中，尚未繳交)</div>'
+    assert "ajaxAuth" not in a.model_dump_json()
 
 
 def test_assignment_detail_draft_from_notice():
-    html = _load("course_homework_75575.html").replace(
-        "<div   class='text-center fs-margin-default'   >",
-        f"<div   class='text-center fs-margin-default'   >{_DRAFT_NOTE}",
-    )
-    assert _DRAFT_NOTE in html
-    assert parse_assignment_detail(html, "75575").status == AssignmentStatus.DRAFTED
+    a = parse_assignment_detail(_load("course_homework_75167.html"), "75167")
+    assert a.title == "Final Project 繳交區"
+    assert a.status == AssignmentStatus.DRAFTED
+    assert a.score is None
+    assert a.due_at == datetime(2026, 12, 31, 23, 59, 59, tzinfo=TAIPEI)
+
+
+def test_assignment_detail_not_submitted():
+    a = parse_assignment_detail(_load("course_homework_76598.html"), "76598")
+    assert a.status == AssignmentStatus.NOT_SUBMITTED
+    assert a.score is None
+    assert a.allow_late is False
+    assert a.submitted_count == 3
+
+
+def test_assignment_detail_submitted_without_score_on_page():
+    a = parse_assignment_detail(_load("course_homework_73959.html"), "73959")
+    assert a.status == AssignmentStatus.SUBMITTED
+    # 列表頁顯示已評分，但單一作業頁不顯示分數
+    assert a.score is None
+    (att,) = a.attachments
+    assert att.id == "2719305"
+    assert att.filename == "Week 11 作業說明.docx"
+    assert att.file_size == "15.5 KB"
+    assert str(att.download_url) == f"{BASE}/filedownload/2719305"
 
 
 @pytest.mark.parametrize("name", ["course_homework_72152.html", "course_homework_75575.html"])

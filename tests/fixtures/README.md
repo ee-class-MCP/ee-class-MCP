@@ -16,6 +16,11 @@
 | `course_homeworkList_42511.html` | `/course/homeworkList/42511` | 作業列表（沒有資料） |
 | `course_homework_72152.html` | `/course/homework/72152` | 單一作業頁 |
 | `course_homework_75575.html` | `/course/homework/75575` | 單一作業頁 |
+| `course_homework_73959.html` | `/course/homework/73959` | 單一作業頁（已繳交，有附件） |
+| `course_homework_75167.html` | `/course/homework/75167` | 單一作業頁（草稿） |
+| `course_homework_76598.html` | `/course/homework/76598` | 單一作業頁（未繳交） |
+
+`73959`、`75167`、`76598` 三頁於 2026-12-14 由另一帳號以瀏覽器 view-source 擷取，已依下方規則去識別化。
 
 首頁 `dashboard.html`（`/dashboard`）由 #9 提供，這裡不重複放。
 它和上面的檔案來自不同帳號，所以兩邊的課程清單不一定相同。
