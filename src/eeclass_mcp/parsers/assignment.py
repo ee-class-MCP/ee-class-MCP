@@ -267,10 +267,14 @@ def parse_assignment_detail(
     The course id is read from the page's `/course/homeworkList/{id}` (or `/course/{id}`)
     link; `ValueError` is raised if the page is not an assignment page or has no such link.
 
-    `content` is the description as Markdown (absolute URLs, `ajaxAuth` removed). `status` is
-    `DRAFTED` when the button area (`.text-center.fs-margin-default`) says "作業編輯中", and
-    `None` otherwise: the detail page does not show other states, and drafts are not visible
-    in the list page.
+    `content` is the description as Markdown (absolute URLs, `ajaxAuth` removed). `score` is
+    read from `.fs-report.thin > .inline-block > .report > .number`, or `None` if absent.
+
+    `status` is decided in this order (drafts are not visible in the list page):
+    1. `GRADED` if there is a score;
+    2. `DRAFTED` if the page has a `.fs-text-notice.text-center` element;
+    3. `SUBMITTED` if the button area (`.text-center.fs-margin-default`) says "修改我的作業";
+    4. `NOT_SUBMITTED` otherwise.
     """
     base = base_url or DEFAULT_BASE_URL
     soup = BeautifulSoup(html, "lxml")

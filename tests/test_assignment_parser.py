@@ -97,7 +97,8 @@ def test_assignment_detail(name, hw_id, course_id, title, allow_late, due, weigh
     assert a.content
     assert a.content.startswith("**測試作業說明 1**")
     assert "\n" in a.content
-    assert a.status is None
+    assert a.status == AssignmentStatus.SUBMITTED
+    assert a.score is None
     assert a.attachments == []
 
 
@@ -293,10 +294,10 @@ def test_assignment_detail_fixture_content_has_no_ajax_auth(name):
     assert "ajaxAuth" not in a.content
 
 
-_DRAFT_NOTE = "<span>(作業編輯中，尚未繳交)</span>"
+_DRAFT_NOTE = '<div class="fs-text-notice text-center">(作業編輯中，尚未繳交)</div>'
 
 
-def test_assignment_detail_draft_status_from_button_area_text():
+def test_assignment_detail_draft_from_notice():
     html = _load("course_homework_75575.html").replace(
         "<div   class='text-center fs-margin-default'   >",
         f"<div   class='text-center fs-margin-default'   >{_DRAFT_NOTE}",
@@ -306,13 +307,13 @@ def test_assignment_detail_draft_status_from_button_area_text():
 
 
 @pytest.mark.parametrize("name", ["course_homework_72152.html", "course_homework_75575.html"])
-def test_assignment_detail_without_draft_note_has_no_status(name):
-    assert parse_assignment_detail(_load(name), "1").status is None
+def test_assignment_detail_submitted_when_button_says_modify(name):
+    assert parse_assignment_detail(_load(name), "1").status == AssignmentStatus.SUBMITTED
 
 
 def test_assignment_detail_draft_note_in_description_is_not_draft():
     html = _detail_html("作業編輯中")
-    assert parse_assignment_detail(html, "1").status is None
+    assert parse_assignment_detail(html, "1").status == AssignmentStatus.NOT_SUBMITTED
 
 
 def test_assignment_detail_course_id_falls_back_to_course_link():
