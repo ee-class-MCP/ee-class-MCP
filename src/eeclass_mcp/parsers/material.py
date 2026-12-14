@@ -36,7 +36,9 @@ _UPDATED = re.compile(r"更新時間\s*(.+?)\s*(?:,|，|$)")
 def _text(el: Tag | None) -> str | None:
     if el is None:
         return None
-    text = el.get_text(strip=True)
+    # Join text nodes with a space and collapse runs, so "<b>Week 1</b> <i>Intro</i>" keeps
+    # its space instead of becoming "Week 1Intro".
+    text = " ".join(el.get_text(" ", strip=True).split())
     return text or None
 
 
@@ -85,7 +87,11 @@ def _lenient_datetime(text: str | None, now: datetime | None) -> datetime | None
     value = text.strip()
     if value in ("", "-"):
         return None
-    reference = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
+    # A naive ``now`` is Taipei time, not the machine's local time (CI runs in UTC).
+    current = now or datetime.now(TAIPEI)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=TAIPEI)
+    reference = current.astimezone(TAIPEI)
     try:
         if _DATE_ONLY.match(value):
             y, m, d = (int(p) for p in value.split("-"))
@@ -99,7 +105,7 @@ def _lenient_datetime(text: str | None, now: datetime | None) -> datetime | None
                 return day.replace(hour=0, minute=0, second=0, microsecond=0)
             delta = timedelta(hours=n) if unit == "小時" else timedelta(minutes=n)
             return reference.replace(second=0, microsecond=0) - delta
-        return parse_ee_datetime(value, now)
+        return parse_ee_datetime(value, reference)
     except ValueError:
         logger.warning("Unparseable ee-class date %r; leaving it as None.", text)
         return None
@@ -181,7 +187,7 @@ def _parse_attachments(soup: BeautifulSoup, base_url: str, page_url: str) -> lis
             size = size[1:-1]
         filename = _text(link.select_one("span.text"))
         if filename and size_el is not None:
-            filename = filename.removesuffix(size_el.get_text(strip=True)).strip()
+            filename = filename.removesuffix(_text(size_el) or "").strip()
         if not filename:
             continue
         m = _FILEDOWNLOAD_HREF.search(href)

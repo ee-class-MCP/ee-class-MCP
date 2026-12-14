@@ -1,4 +1,5 @@
 import logging
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -183,3 +184,46 @@ def test_detail_content_and_file_type():
 def test_month_day_takes_year_closest_to_now(now, date, expected):
     items = parse_materials(_list_html(_row("far fa-file-alt", date=date)), now=now)
     assert items[0].published_at == expected
+
+
+@pytest.mark.parametrize(
+    ("date", "expected"),
+    [
+        ("2 小時前", datetime(2026, 11, 26, 14, 0, tzinfo=TAIPEI)),
+        ("30 分鐘前", datetime(2026, 11, 26, 15, 30, tzinfo=TAIPEI)),
+        ("4 天前", datetime(2026, 11, 22, tzinfo=TAIPEI)),
+    ],
+)
+def test_relative_dates(date, expected):
+    items = parse_materials(_list_html(_row("far fa-file-alt", date=date)), now=NOW)
+    assert items[0].published_at == expected
+
+
+@pytest.fixture
+def utc_local_time(monkeypatch: pytest.MonkeyPatch):
+    """Run with the process in UTC, like CI, so naive datetimes are not read as UTC+8."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset() is POSIX-only")
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("utc_local_time")
+@pytest.mark.parametrize("date", ["2 小時前", "30 分鐘前", "01-01"])
+def test_naive_now_is_taipei_time(date):
+    html = _list_html(_row("far fa-file-alt", date=date))
+    naive = datetime(2026, 7, 2, 8, 0)
+    aware = naive.replace(tzinfo=TAIPEI)
+    assert parse_materials(html, now=naive)[0].published_at == (
+        parse_materials(html, now=aware)[0].published_at
+    )
+
+
+def test_inline_tags_in_title_keep_their_space():
+    row = _row("far fa-file-alt").replace(
+        "<span class='text '>T</span>", "<span class='text '><b>Week 1</b> <i>Intro</i></span>"
+    )
+    assert parse_materials(_list_html(row), now=NOW)[0].title == "Week 1 Intro"
