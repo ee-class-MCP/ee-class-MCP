@@ -248,12 +248,12 @@ def test_assignment_list_without_thead_uses_default_columns():
     assert item.score == 95.0
 
 
-def _detail_html(content: str = "", extra: str = "") -> str:
+def _detail_html(content: str = "", extra: str = "", after: str = "") -> str:
     return f"""<a href="/course/homeworkList/5">作業</a>
 <div class="app-course_homework-show">
 <div class="fs-page-header"><div class="title">T</div></div>
 <div class="fs-description"><dl class="dl-horizontal">
-<dt>說明</dt><dd>{content}</dd>{extra}</dl></div></div>"""
+<dt>說明</dt><dd>{content}</dd>{extra}</dl></div>{after}</div>"""
 
 
 def test_assignment_detail_inline_formatting_stays_on_one_line():
@@ -336,8 +336,40 @@ def test_assignment_detail_submitted_when_button_says_modify(name):
 
 
 def test_assignment_detail_draft_note_in_description_is_not_draft():
-    html = _detail_html("作業編輯中")
+    html = _detail_html('<div class="fs-text-notice text-center">(作業編輯中，尚未繳交)</div>')
     assert parse_assignment_detail(html, "1").status == AssignmentStatus.NOT_SUBMITTED
+
+
+def test_assignment_detail_unrelated_notice_outside_description_is_not_draft():
+    html = _detail_html(after='<div class="fs-text-notice text-center">已超過繳交期限</div>')
+    assert parse_assignment_detail(html, "1").status == AssignmentStatus.NOT_SUBMITTED
+
+
+def _detail_html_with_score(score_text: str) -> str:
+    report = (
+        '<div class="fs-report thin"><div class="inline-block"><div class="report">'
+        f'<div class="number">{score_text}</div></div></div></div>'
+    )
+    return _detail_html(after=report)
+
+
+def test_assignment_detail_graded_numeric_score():
+    a = parse_assignment_detail(_detail_html_with_score("92.5"), "1")
+    assert a.status == AssignmentStatus.GRADED
+    assert a.score == 92.5
+
+
+def test_assignment_detail_graded_non_numeric_score():
+    a = parse_assignment_detail(_detail_html_with_score("A"), "1")
+    assert a.status == AssignmentStatus.GRADED
+    assert a.score is None
+
+
+@pytest.mark.parametrize("score_text", ["-", "尚未批改", ""])
+def test_assignment_detail_placeholder_score_does_not_fail_or_mark_graded(score_text):
+    a = parse_assignment_detail(_detail_html_with_score(score_text), "1")
+    assert a.status == AssignmentStatus.NOT_SUBMITTED
+    assert a.score is None
 
 
 def test_assignment_detail_course_id_falls_back_to_course_link():

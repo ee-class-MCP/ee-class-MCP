@@ -256,6 +256,13 @@ def _parse_allow_late(text: str | None) -> bool | None:
     return {"是": True, "否": False}.get(text) if text else None
 
 
+def _is_detail_drafted(root: Tag) -> bool:
+    return any(
+        "作業編輯中" in notice.get_text() and notice.find_parent(class_="fs-description") is None
+        for notice in root.select(".fs-text-notice.text-center")
+    )
+
+
 def parse_assignment_detail(
     html: str,
     assignment_id: str,
@@ -268,11 +275,12 @@ def parse_assignment_detail(
     link; `ValueError` is raised if the page is not an assignment page or has no such link.
 
     `content` is the description as Markdown (absolute URLs, `ajaxAuth` removed). `score` is
-    read from `.fs-report.thin > .inline-block > .report > .number`, or `None` if absent.
+    read from `.fs-report.thin > .inline-block > .report > .number`, or `None` if absent or
+    non-numeric.
 
     `status` is decided in this order (drafts are not visible in the list page):
-    1. `GRADED` if there is a score;
-    2. `DRAFTED` if the page has a `.fs-text-notice.text-center` element;
+    1. `GRADED` if `.fs-report.thin > .inline-block > .report > .number` has a grade;
+    2. `DRAFTED` if a `.fs-text-notice.text-center` outside `.fs-description` says "作業編輯中";
     3. `SUBMITTED` if the button area (`.text-center.fs-margin-default`) says "修改我的作業";
     4. `NOT_SUBMITTED` otherwise.
     """
@@ -290,19 +298,14 @@ def parse_assignment_detail(
     content_el = fields.get("說明")
     content = html_to_markdown(content_el, base) if content_el else None
 
-    # score
-    score = None
-    score_box = root.select_one(".fs-report.thin > .inline-block > .report > .number")
-    if score_box:
-        score = float(score_box.get_text())
+    score_text = _text(root.select_one(".fs-report.thin > .inline-block > .report > .number"))
+    score = _parse_score(score_text)
 
-    # check assignment status
-    status: AssignmentStatus | None = AssignmentStatus.NOT_SUBMITTED
-    is_drafted = root.select_one(".fs-text-notice.text-center") is not None
+    status: AssignmentStatus = AssignmentStatus.NOT_SUBMITTED
     button_area = root.select_one(".text-center.fs-margin-default")
-    if score is not None:  # score found
+    if _is_graded(score_text):
         status = AssignmentStatus.GRADED
-    elif is_drafted:
+    elif _is_detail_drafted(root):
         status = AssignmentStatus.DRAFTED
     elif button_area and "修改我的作業" in button_area.get_text():
         status = AssignmentStatus.SUBMITTED
