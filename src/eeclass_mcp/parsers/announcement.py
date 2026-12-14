@@ -13,10 +13,11 @@ announcement's content therefore needs the ``data-url`` from the list HTML, whic
 cannot carry.
 """
 
+import copy
 import logging
 import re
 from datetime import datetime
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, parse_qsl, urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
@@ -29,7 +30,10 @@ from .assignment import DEFAULT_BASE_URL
 logger = logging.getLogger(__name__)
 
 _BLANK_DATES = {"", "-"}
-_META_AUTHOR = re.compile(r"\bby\s+(.+?)\s*$", re.DOTALL)
+# The author is the trailing ", by NAME"; course names may contain "by" too.
+_META_AUTHOR = re.compile(r"(?:^|,)\s*by\s+([^,]+?)\s*$")
+_FILEDOWNLOAD_HREF = re.compile(r"^/filedownload/(\d+)")
+_CREDENTIAL_PARAMS = {"ajaxauth", "auth", "anticsrf"}
 _META_DATE = re.compile(
     r"公告日期:?\s*(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?)"
 )
@@ -37,6 +41,14 @@ _META_DATE = re.compile(
 
 _DATE_ONLY = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
 _MONTH_DAY = re.compile(r"^(\d{1,2})-(\d{1,2})$")
+
+
+def _reference_now(now: datetime | None) -> datetime:
+    """``now`` in Taipei time; a naive ``now`` is Taipei time, not the machine's local time."""
+    current = now or datetime.now(TAIPEI)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=TAIPEI)
+    return current.astimezone(TAIPEI)
 
 
 def _closest_year_date(month: int, day: int, reference: datetime) -> datetime:
@@ -64,14 +76,14 @@ def _lenient_datetime(text: str, now: datetime | None) -> datetime | None:
     value = text.strip()
     if value in _BLANK_DATES:
         return None
+    reference = _reference_now(now)
     try:
         if m := _DATE_ONLY.match(value):
             year, month, day = (int(g) for g in m.groups())
             return datetime(year, month, day, tzinfo=TAIPEI)
         if m := _MONTH_DAY.match(value):
-            reference = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
             return _closest_year_date(int(m.group(1)), int(m.group(2)), reference)
-        return parse_ee_datetime(value, now=now)
+        return parse_ee_datetime(value, now=reference)
     except ValueError:
         logger.warning("Could not parse announcement date %r; leaving published_at empty.", value)
         return None
@@ -128,7 +140,12 @@ def parse_announcements(
     return announcements
 
 
-def _parse_content_attachments(root: Tag, base_url: str) -> list[Attachment]:
+def _has_credential(url: str) -> bool:
+    return any(k.lower() in _CREDENTIAL_PARAMS for k, _ in parse_qsl(urlparse(url).query))
+
+
+def _parse_content_attachments(root: Tag, base_url: str, fallback_url: str) -> list[Attachment]:
+    """Attachments of a content page; a credentialed link falls back to ``fallback_url``."""
     attachments: list[Attachment] = []
     for link in root.select('.fs-filelist a[href^="/filedownload/"]'):
         name = next(link.stripped_strings, None)
@@ -137,11 +154,13 @@ def _parse_content_attachments(root: Tag, base_url: str) -> list[Attachment]:
         href = str(link.get("href"))
         hint = link.select_one(".fs-hint")
         size = hint.get_text(strip=True).strip("()") if hint else None
+        m = _FILEDOWNLOAD_HREF.match(href)
+        download_url = urljoin(base_url, href)
         attachments.append(
             Attachment(
-                id=href.rstrip("/").rsplit("/", 1)[-1],
+                id=m.group(1) if m else None,
                 filename=name,
-                download_url=urljoin(base_url, href),
+                download_url=fallback_url if _has_credential(download_url) else download_url,
                 file_size=size or None,
             )
         )
@@ -179,6 +198,10 @@ def parse_announcement_content(
     published_at: datetime | None = None
     meta = soup.select_one(".app-bulletin-content .modal-iframe-ext2")
     if meta is not None:
+        # Skip the course link: its name may contain "by" or a date-like string.
+        meta = copy.copy(meta)
+        for link in meta.find_all("a"):
+            link.decompose()
         meta_text = meta.get_text(strip=True)
         if m := _META_AUTHOR.search(meta_text):
             author = m.group(1) or None
@@ -195,5 +218,5 @@ def parse_announcement_content(
         published_at=published_at,
         url=url,
         content=content,
-        attachments=_parse_content_attachments(soup, base_url),
+        attachments=_parse_content_attachments(soup, base_url, url),
     )

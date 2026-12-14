@@ -1,3 +1,4 @@
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -158,3 +159,61 @@ def test_date_only_is_start_of_day_and_month_day_uses_now_year():
 def test_month_day_takes_year_closest_to_now(now, date, expected):
     items = parse_announcements(_list_html(_row("1", "A", date=date)), "1", now=now)
     assert items[0].published_at == expected
+
+
+@pytest.fixture
+def utc_local_time(monkeypatch: pytest.MonkeyPatch):
+    """Run with the process in UTC, like CI, so naive datetimes are not read as UTC+8."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset() is POSIX-only")
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("utc_local_time")
+def test_naive_now_is_taipei_time():
+    # 07-02 08:00 in Taipei is closer to 2026-01-01; read as UTC (16:00 +08) it tips to 2027.
+    naive = datetime(2026, 7, 2, 8, 0)
+    html = _list_html(_row("1", "A", date="01-01"))
+    expected = datetime(2026, 1, 1, tzinfo=TAIPEI)
+    assert parse_announcements(html, "1", now=naive)[0].published_at == expected
+    assert parse_announcements(html, "1", now=naive.replace(tzinfo=TAIPEI))[0].published_at == (
+        expected
+    )
+
+
+def _content_html(meta: str, filelist: str = "") -> str:
+    return (
+        f"<div class='app-bulletin-content'><div class='modal-iframe-ext2'>{meta}</div>"
+        "<div class='bulletin-content'><div>hello</div></div>"
+        f"<div class='fs-filelist'><ul>{filelist}</ul></div></div>"
+    )
+
+
+def test_attachment_href_with_credential_is_not_leaked():
+    html = _content_html(
+        "人氣: 1, 公告日期 2026-11-12 08:30, by 王老師",
+        "<li><a href='/filedownload/99?ajaxAuth=SECRET'><span class='text'>a.pdf</span></a></li>",
+    )
+    ann = parse_announcement_content(html, "5", "7", title="T")
+    att = ann.attachments[0]
+    assert att.id == "99"
+    assert str(att.download_url) == f"{BASE}/course/bulletin/7"
+    assert "SECRET" not in ann.model_dump_json()
+
+
+_COURSE_LINK = "<a href='/course/7'><span class='text'>, Design by Contract</span></a>"
+
+
+@pytest.mark.parametrize(
+    ("tail", "author"),
+    [(", by 王老師", "王老師"), ("", None)],
+)
+def test_course_name_containing_by_is_not_author(tail: str, author: str | None):
+    html = _content_html(f"人氣: 10, 公告日期 11-12{_COURSE_LINK}{tail}")
+    ann = parse_announcement_content(html, "5", "7", title="T", now=NOW)
+    assert ann.author == author
+    assert ann.published_at == datetime(2026, 11, 12, tzinfo=TAIPEI)
