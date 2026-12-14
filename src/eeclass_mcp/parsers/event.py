@@ -2,6 +2,7 @@
 
 import logging
 import re
+from datetime import datetime
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
@@ -39,11 +40,17 @@ def _course_id(row: Tag) -> str | None:
     return None
 
 
-def parse_events(html: str, base_url: str = DEFAULT_BASE_URL) -> list[Event]:
+def parse_events(
+    html: str, base_url: str = DEFAULT_BASE_URL, now: datetime | None = None
+) -> list[Event]:
     """Parse ``/dashboard/latestEvent`` into events, in page order.
 
     Rows that cannot be turned into a valid ``Event`` (unknown item link, missing course link,
     missing or unparseable due date) are skipped with a log message.
+
+    ``now`` is the reference time for a year-less ``MM-DD HH:MM`` due date (the real page shows
+    full dates, so it rarely matters); it is passed to :func:`parse_ee_datetime`. Defaults to the
+    current time.
 
     Raises:
         ValueError: if the page has no ``#recentEventTable``.
@@ -74,7 +81,7 @@ def parse_events(html: str, base_url: str = DEFAULT_BASE_URL) -> list[Event]:
             logger.warning("Skipping %s %s: no due date.", event_type.value, item_id)
             continue
         try:
-            due_at = parse_ee_datetime(due_text)
+            due_at = parse_ee_datetime(due_text, now=now)
         except ValueError:
             logger.warning("Skipping %s %s: bad due date %r.", event_type.value, item_id, due_text)
             continue

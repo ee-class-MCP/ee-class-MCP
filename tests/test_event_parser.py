@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -148,3 +149,9 @@ def test_blank_title_is_skipped(caplog: pytest.LogCaptureFixture) -> None:
         events = parse_events(_table(_row(title="   "), _row(item_href="/course/exam/2")))
     assert [e.id for e in events] == ["2"]
     assert "no title" in caplog.text
+
+
+def test_now_sets_year_of_year_less_due_date() -> None:
+    now = datetime(2030, 11, 30, 12, 0, tzinfo=TAIPEI)
+    events = parse_events(_table(_row(due="12-07 23:59")), now=now)
+    assert events[0].due_at == datetime(2030, 12, 7, 23, 59, tzinfo=TAIPEI)
