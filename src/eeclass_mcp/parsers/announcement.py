@@ -39,6 +39,23 @@ _DATE_ONLY = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
 _MONTH_DAY = re.compile(r"^(\d{1,2})-(\d{1,2})$")
 
 
+def _closest_year_date(month: int, day: int, reference: datetime) -> datetime:
+    """Midnight of ``MM-DD`` in the year (before, of or after ``reference``) closest to it.
+
+    Same rule as ``_time.parse_ee_datetime`` uses for ``MM-DD HH:MM``: on 01-02 a page showing
+    ``12-28`` means last December. Impossible dates (``02-29`` in a non-leap year) are skipped.
+    """
+    candidates: list[datetime] = []
+    for year in (reference.year - 1, reference.year, reference.year + 1):
+        try:
+            candidates.append(datetime(year, month, day, tzinfo=TAIPEI))
+        except ValueError:
+            continue
+    if not candidates:
+        raise ValueError(f"Invalid month-day: {month:02d}-{day:02d}")
+    return min(candidates, key=lambda c: abs(c - reference))
+
+
 def _lenient_datetime(text: str, now: datetime | None) -> datetime | None:
     """Parse a publish date; blank or ``-`` gives None, unparseable gives None plus a warning.
 
@@ -52,8 +69,8 @@ def _lenient_datetime(text: str, now: datetime | None) -> datetime | None:
             year, month, day = (int(g) for g in m.groups())
             return datetime(year, month, day, tzinfo=TAIPEI)
         if m := _MONTH_DAY.match(value):
-            year = (now or datetime.now(TAIPEI)).astimezone(TAIPEI).year
-            return datetime(year, int(m.group(1)), int(m.group(2)), tzinfo=TAIPEI)
+            reference = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
+            return _closest_year_date(int(m.group(1)), int(m.group(2)), reference)
         return parse_ee_datetime(value, now=now)
     except ValueError:
         logger.warning("Could not parse announcement date %r; leaving published_at empty.", value)
