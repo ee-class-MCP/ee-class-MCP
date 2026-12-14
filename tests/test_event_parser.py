@@ -136,3 +136,15 @@ def test_empty_table_returns_empty_list() -> None:
 def test_not_an_event_page_raises() -> None:
     with pytest.raises(ValueError, match="recentEventTable"):
         parse_events("<html><body><p>login</p></body></html>")
+
+
+def test_inline_tags_in_title_keep_their_space() -> None:
+    events = parse_events(_table(_row(title="<b>HW</b> <i>1</i>")))
+    assert events[0].title == "HW 1"
+
+
+def test_blank_title_is_skipped(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        events = parse_events(_table(_row(title="   "), _row(item_href="/course/exam/2")))
+    assert [e.id for e in events] == ["2"]
+    assert "no title" in caplog.text

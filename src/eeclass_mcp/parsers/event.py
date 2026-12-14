@@ -80,11 +80,16 @@ def parse_events(html: str, base_url: str = DEFAULT_BASE_URL) -> list[Event]:
             continue
 
         title_el = link.select_one("span.text") or link
+        # Join text nodes with a space so "<b>HW</b> <i>1</i>" stays "HW 1", not "HW1".
+        title = " ".join(title_el.get_text(" ", strip=True).split())
+        if not title:
+            logger.warning("Skipping %s %s: no title.", event_type.value, item_id)
+            continue
         events.append(
             Event(
                 id=item_id,
                 course_id=course_id,
-                title=title_el.get_text(strip=True),
+                title=title,
                 type=event_type,
                 due_at=due_at,
                 url=urljoin(base_url, str(link["href"])),
