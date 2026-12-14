@@ -45,44 +45,55 @@ async def call(tool: str, args: dict) -> tuple[list[dict], list[str]]:
     return result.structured_content["result"], fake.paths
 
 
-async def test_list_courses():
-    server, fake = make_server()
-    async with Client(server) as client:
-        result = await client.call_tool("list_courses", {})
-
-    assert not result.is_error
-    courses = result.structured_content["result"]
-    assert fake.paths == ["/dashboard"]
-    assert len(courses) == 9
+async def test_registered_course_tools():
+    """list_history_courses was renamed to list_current_courses."""
+    server, _ = make_server()
+    names = {tool.name for tool in await server.list_tools()}
+    assert {"list_courses", "list_current_courses"} <= names
+    assert "list_history_courses" not in names
 
 
-async def test_list_history_courses():
-    server, fake = make_server()
-    async with Client(server) as client:
-        result = await client.call_tool("list_history_courses", {})
+# --- list_courses：一律讀歷年課程頁 -------------------------------------------------
 
-    assert not result.is_error
-    courses = result.structured_content["result"]
-    assert fake.paths == ["/dashboard/historyCourse"]
+
+async def test_list_courses_returns_all_history():
+    courses, paths = await call("list_courses", {})
+    assert paths == ["/dashboard/historyCourse"]
     assert len(courses) == 48
     assert all(c["semester"] for c in courses)
+
+
+# --- list_current_courses：讀 /dashboard（本學期）------------------------------------
+
+
+async def test_list_current_courses():
+    courses, paths = await call("list_current_courses", {})
+    assert paths == ["/dashboard"]
+    assert len(courses) == 9
+    assert all(c["semester"] is None for c in courses)  # dashboard has no semester label
+
+
+async def test_list_current_courses_title_is_case_insensitive():
+    courses, _ = await call("list_current_courses", {"title": "COMPILER"})
+    assert [c["name"] for c in courses] == ["編譯器 Compiler"]
+
+
+async def test_list_current_courses_title_with_no_match_returns_empty():
+    courses, _ = await call("list_current_courses", {"title": "不存在的課"})
+    assert courses == []
 
 
 # --- 名稱篩選 ----------------------------------------------------------------
 
 
 async def test_list_courses_title_filter():
-    courses, _ = await call("list_courses", {"title": "編譯器"})
-    assert [c["name"] for c in courses] == ["編譯器 Compiler"]
+    courses, paths = await call("list_courses", {"title": "編譯器"})
+    assert paths == ["/dashboard/historyCourse"]
+    assert [(c["name"], c["semester"]) for c in courses] == [("編譯器 Compiler", "1151")]
 
 
 async def test_list_courses_title_is_case_insensitive():
-    courses, _ = await call("list_courses", {"title": "compiler"})
-    assert [c["name"] for c in courses] == ["編譯器 Compiler"]
-
-
-async def test_list_history_courses_title_is_case_insensitive():
-    courses, _ = await call("list_history_courses", {"title": "compiler"})
+    courses, _ = await call("list_courses", {"title": "COMPILER"})
     assert [c["name"] for c in courses] == ["編譯器 Compiler"]
 
 
@@ -91,7 +102,7 @@ async def test_title_with_no_match_returns_empty():
     assert courses == []
 
 
-# --- 學期篩選（issue #39：有給 semester 就查歷年課程，用「包含」比對）---------------
+# --- 學期篩選（用「包含」比對）---------------------------------------------------
 
 
 async def test_list_courses_semester_reads_history():
@@ -123,3 +134,8 @@ async def test_list_courses_semester_without_digits_is_error():
     async with Client(server) as client:
         result = await client.call_tool("list_courses", {"semester": "上學期"})
     assert result.is_error
+
+
+async def test_list_courses_semester_with_no_match_returns_empty():
+    courses, _ = await call("list_courses", {"semester": "1091"})
+    assert courses == []
