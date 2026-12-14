@@ -56,12 +56,29 @@ def _material_page(base_url: str, material_id: str) -> str:
     return f"{base_url.rstrip('/')}/media/doc/{material_id}"
 
 
+def _closest_year_date(month: int, day: int, reference: datetime) -> datetime:
+    """Midnight of ``MM-DD`` in the year (before, of or after ``reference``) closest to it.
+
+    Same rule as ``_time.parse_ee_datetime`` uses for ``MM-DD HH:MM``: on 01-02 a page showing
+    ``12-28`` means last December. Impossible dates (``02-29`` in a non-leap year) are skipped.
+    """
+    candidates: list[datetime] = []
+    for year in (reference.year - 1, reference.year, reference.year + 1):
+        try:
+            candidates.append(datetime(year, month, day, tzinfo=TAIPEI))
+        except ValueError:
+            continue
+    if not candidates:
+        raise ValueError(f"Invalid month-day: {month:02d}-{day:02d}")
+    return min(candidates, key=lambda c: abs(c - reference))
+
+
 def _lenient_datetime(text: str | None, now: datetime | None) -> datetime | None:
     """Lenient date parser: one odd cell must not break the whole page.
 
-    Date-only values become 00:00:00 (a publish date, not a deadline). ``MM-DD`` takes its year
-    from ``now``. Relative values ("4 天前") are resolved against ``now``: days drop the time of
-    day (00:00), hours/minutes keep it. Anything unparseable becomes None with a warning.
+    Date-only values become 00:00:00 (a publish date, not a deadline). ``MM-DD`` takes the year
+    closest to ``now``. Relative values ("4 天前") are resolved against ``now``: days drop the
+    time of day (00:00), hours/minutes keep it. Anything unparseable becomes None with a warning.
     """
     if text is None:
         return None
@@ -74,7 +91,7 @@ def _lenient_datetime(text: str | None, now: datetime | None) -> datetime | None
             y, m, d = (int(p) for p in value.split("-"))
             return datetime(y, m, d, tzinfo=TAIPEI)
         if m := _MONTH_DAY.match(value):
-            return datetime(reference.year, int(m[1]), int(m[2]), tzinfo=TAIPEI)
+            return _closest_year_date(int(m[1]), int(m[2]), reference)
         if m := _RELATIVE.match(value):
             n, unit = int(m[1]), m[2]
             if unit == "天":

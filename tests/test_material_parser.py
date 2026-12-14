@@ -163,3 +163,23 @@ def test_detail_content_and_file_type():
     assert item.published_at == datetime(2026, 10, 5, 9, 0, tzinfo=TAIPEI)
     assert item.main_file is not None
     assert item.main_file.filename == "m.pdf"
+
+
+@pytest.mark.parametrize(
+    ("now", "date", "expected"),
+    [
+        # Early January: "12-28" is last December, not a future date.
+        (datetime(2027, 1, 2, 9, 0, tzinfo=TAIPEI), "12-28", datetime(2026, 12, 28, tzinfo=TAIPEI)),
+        # Late December: "01-05" is the coming January (closest year, same rule as _time).
+        (datetime(2026, 12, 30, 9, 0, tzinfo=TAIPEI), "01-05", datetime(2027, 1, 5, tzinfo=TAIPEI)),
+        # 02-29 only exists in the leap year among the candidates.
+        (
+            datetime(2027, 12, 31, 9, 0, tzinfo=TAIPEI),
+            "02-29",
+            datetime(2028, 2, 29, tzinfo=TAIPEI),
+        ),
+    ],
+)
+def test_month_day_takes_year_closest_to_now(now, date, expected):
+    items = parse_materials(_list_html(_row("far fa-file-alt", date=date)), now=now)
+    assert items[0].published_at == expected
