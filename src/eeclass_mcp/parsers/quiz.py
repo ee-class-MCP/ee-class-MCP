@@ -155,7 +155,7 @@ def _split_period(text: str | None) -> tuple[str | None, str | None]:
     return start.strip() or None, end.strip() or None
 
 
-def parse_quiz_detail(
+def parse_quiz(
     html: str,
     quiz_id: str,
     base_url: str = DEFAULT_BASE_URL,
