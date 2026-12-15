@@ -14,9 +14,6 @@ from eeclass_mcp.config import Settings
 logger = logging.getLogger(__name__)
 
 _LOGIN_PATH = "/index/login"
-_ACCOUNT_INPUT = "#login_form input[name=account]"
-_PASSWORD_INPUT = "#login_form input[name=password]"
-_SUBMIT_BUTTON = "#login_form button[type=submit]"
 _LOGIN_WAIT_SECONDS = 15
 _POLL_INTERVAL_MS = 500
 
@@ -90,9 +87,9 @@ class PlaywrightAuthProvider:
     async def _submit_login_form(self, page: Page, username: str, password: str) -> None:
         """Submit the form and return once ee-class has left the login page."""
         await page.goto(f"{self._base_url}{_LOGIN_PATH}", wait_until="domcontentloaded")
-        await page.fill(_ACCOUNT_INPUT, username)
-        await page.fill(_PASSWORD_INPUT, password)
-        await page.click(_SUBMIT_BUTTON)
+        await page.fill("#login_form input[name=account]", username)
+        await page.fill("#login_form input[name=password]", password)
+        await page.click("#login_form button[type=submit]")
 
         # ee-class may ask whether to log out other devices. Only "保持登入" (keep login) is
         # ever clicked; exact=True avoids matching the "保持登入狀態" checkbox. If the dialog
