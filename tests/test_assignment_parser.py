@@ -290,6 +290,7 @@ def test_assignment_detail_content_external_link_unchanged():
 @pytest.mark.parametrize(
     "name",
     [
+        "course_homework_71213.html",
         "course_homework_72152.html",
         "course_homework_73959.html",
         "course_homework_75167.html",
@@ -328,6 +329,20 @@ def test_assignment_detail_submitted_without_score_on_page():
     assert att.filename == "Week 11 作業說明.docx"
     assert att.file_size == "15.5 KB"
     assert str(att.download_url) == f"{BASE}/filedownload/2719305"
+
+
+def test_assignment_detail_graded_from_fixture():
+    a = parse_assignment_detail(_load("course_homework_71213.html"), "71213")
+    assert a.id == "71213"
+    assert a.course_id == "42325"
+    assert a.title == "第五週作業"
+    assert a.status == AssignmentStatus.GRADED
+    assert a.score == 10.0
+    assert isinstance(a.score, float)
+    assert a.due_at == datetime(2026, 10, 19, 23, 59, 59, tzinfo=TAIPEI)
+    assert a.allow_late is False
+    assert a.weight == pytest.approx(0.05769)
+    assert a.submitted_count == 66
 
 
 @pytest.mark.parametrize("name", ["course_homework_72152.html", "course_homework_75575.html"])
