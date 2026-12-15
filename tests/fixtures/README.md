@@ -9,6 +9,8 @@
 | `dashboard_latestEvent_empty.html` | `/dashboard/latestEvent` | 近期事件（沒有資料）。依 ee-class 空表格慣例（參考 `course_homeworkList_42511.html`）由上一檔推導，不是實際擷取；取得真實空白頁後要替換 |
 | `dashboard_latestBulletin.html` | `/dashboard/latestBulletin` | 最新公告 |
 | `course_40286.html` | `/course/40286` | 課程首頁 |
+| `course_examList_40286.html` | `/course/examList/40286` | 測驗列表（15 筆，分數含數字、`0`、`-`、小數，已縮減） |
+| `course_exam_13556.html` | `/course/exam/13556` | 單一測驗頁（屬課程 40339，已縮減） |
 | `course_material_40286.html` | `/course/material/40286` | 教材列表 |
 | `media_doc_257408.html` | `/media/doc/257408` | 單一教材頁（多個附件） |
 | `course_bulletin_40286.html` | `/course/bulletin/40286` | 課程公告列表 |
@@ -44,6 +46,15 @@
 
 公告標題、公告內文與作業說明已換成假文字（`測試公告 NN`、`測試公告內文 N`、`測試作業說明 N`）。
 課程名稱、作業名稱與教材名稱保留原文。
+
+## 測驗 fixture（#28）
+
+`course_examList_40286.html` 與 `course_exam_13556.html` 由真實頁面縮減而成：
+
+- 列表頁只保留 `#examListTable` 整張表與最小 HTML 骨架。單一測驗頁只保留 body class、麵包屑（含課程連結）、標題區與測驗資訊 `dl`。
+- 頁首、側欄、script、style、meta、使用者名稱、token 與 `ajaxAuth` 等全部移除。
+- 測驗標題換成 `測試測驗 N`，說明換成 `測試測驗說明 1`，課名換成 `測試課程 A`。
+- 測驗與課程代號、日期時間、分數、成績比重、滿分與及格保留原值。
 
 ## 檔案下載錯誤頁
 
