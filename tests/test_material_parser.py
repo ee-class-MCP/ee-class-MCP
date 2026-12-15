@@ -159,7 +159,7 @@ def test_detail_content_and_file_type():
 <span class='text'>m.pdf <span class='fs-hint'>(2 MB)</span></span></a></div></li></ul></div>"""
     item = parse_material_detail(html, "7", now=NOW)
     assert item.title == "Intro"
-    assert item.content == "Line 1\nLine 2"
+    assert item.content == "Line 1\n\nLine 2"
     assert item.type == MaterialType.FILE
     assert item.published_at == datetime(2026, 10, 5, 9, 0, tzinfo=TAIPEI)
     assert item.main_file is not None
@@ -227,3 +227,17 @@ def test_inline_tags_in_title_keep_their_space():
         "<span class='text '>T</span>", "<span class='text '><b>Week 1</b> <i>Intro</i></span>"
     )
     assert parse_materials(_list_html(row), now=NOW)[0].title == "Week 1 Intro"
+
+
+def test_detail_content_is_markdown_without_credentials():
+    html = (
+        "<div class='mod_media-docTitle'><h2><span class='title'>T</span></h2></div>"
+        "<div class='mod_mediaDoc-show'><div class='fs-block-body'>"
+        "<p>請看 <b>第一章</b> 的"
+        "<a href='/media/doc/1?auth=SECRET&amp;anticsrf=SECRET'>講義</a></p><p>第二段</p>"
+        "</div></div>"
+    )
+    item = parse_material_detail(html, "9")
+    assert item.content == (
+        "請看 **第一章** 的[講義](https://ncueeclass.ncu.edu.tw/media/doc/1)\n\n第二段"
+    )

@@ -33,3 +33,8 @@ def test_does_not_mutate_input():
 def test_extra_blank_lines_collapsed():
     result = _md("<p>a</p><p></p><p></p><p>b</p>")
     assert result == "a\n\nb"
+
+
+def test_every_credential_param_is_removed_from_links():
+    result = _md('<a href="/media/doc/1?auth=A&anticsrf=B&AJAXAUTH=C&page=2">講義</a>')
+    assert result == f"[講義]({BASE}/media/doc/1?page=2)"

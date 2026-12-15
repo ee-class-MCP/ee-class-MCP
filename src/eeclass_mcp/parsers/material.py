@@ -19,16 +19,16 @@ from bs4 import BeautifulSoup, Tag
 from eeclass_mcp.models.attachment import Attachment
 from eeclass_mcp.models.material import MaterialItem, MaterialSource, MaterialType
 
+from ._html import CREDENTIAL_PARAMS, html_to_markdown
 from ._time import TAIPEI, parse_ee_datetime
 from .assignment import DEFAULT_BASE_URL
 
 logger = logging.getLogger(__name__)
 
-_CREDENTIAL_PARAMS = {"ajaxauth", "auth", "anticsrf"}
 _MEDIA_DOC_HREF = re.compile(r"^/media/doc/(\d+)")
 _FILEDOWNLOAD_HREF = re.compile(r"/filedownload/(\d+)")
 _DATE_ONLY = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}$")
-_MONTH_DAY = re.compile(r"^(\d{1,2})-(\d{1,2})$")
+_MONTH_DAY = re.compile(r"^\d{1,2}-\d{1,2}$")
 _RELATIVE = re.compile(r"^(\d+)\s*(天|小時|分鐘)前$")
 _UPDATED = re.compile(r"更新時間\s*(.+?)\s*(?:,|，|$)")
 
@@ -43,7 +43,7 @@ def _text(el: Tag | None) -> str | None:
 
 
 def _has_credential(url: str) -> bool:
-    return any(k.lower() in _CREDENTIAL_PARAMS for k, _ in parse_qsl(urlparse(url).query))
+    return any(k.lower() in CREDENTIAL_PARAMS for k, _ in parse_qsl(urlparse(url).query))
 
 
 def _safe_url(href: str | None, base_url: str, fallback: str | None = None) -> str | None:
@@ -56,23 +56,6 @@ def _safe_url(href: str | None, base_url: str, fallback: str | None = None) -> s
 
 def _material_page(base_url: str, material_id: str) -> str:
     return f"{base_url.rstrip('/')}/media/doc/{material_id}"
-
-
-def _closest_year_date(month: int, day: int, reference: datetime) -> datetime:
-    """Midnight of ``MM-DD`` in the year (before, of or after ``reference``) closest to it.
-
-    Same rule as ``_time.parse_ee_datetime`` uses for ``MM-DD HH:MM``: on 01-02 a page showing
-    ``12-28`` means last December. Impossible dates (``02-29`` in a non-leap year) are skipped.
-    """
-    candidates: list[datetime] = []
-    for year in (reference.year - 1, reference.year, reference.year + 1):
-        try:
-            candidates.append(datetime(year, month, day, tzinfo=TAIPEI))
-        except ValueError:
-            continue
-    if not candidates:
-        raise ValueError(f"Invalid month-day: {month:02d}-{day:02d}")
-    return min(candidates, key=lambda c: abs(c - reference))
 
 
 def _lenient_datetime(text: str | None, now: datetime | None) -> datetime | None:
@@ -96,8 +79,9 @@ def _lenient_datetime(text: str | None, now: datetime | None) -> datetime | None
         if _DATE_ONLY.match(value):
             y, m, d = (int(p) for p in value.split("-"))
             return datetime(y, m, d, tzinfo=TAIPEI)
-        if m := _MONTH_DAY.match(value):
-            return _closest_year_date(int(m[1]), int(m[2]), reference)
+        if _MONTH_DAY.match(value):
+            # Shares the closest-year rule; 00:00 because this is a publish date.
+            return parse_ee_datetime(f"{value} 00:00", now=reference)
         if m := _RELATIVE.match(value):
             n, unit = int(m[1]), m[2]
             if unit == "天":
@@ -213,6 +197,8 @@ def parse_material_detail(
 ) -> MaterialItem:
     """Parse a single material page ``/media/doc/{material_id}``.
 
+    ``content`` is Markdown (absolute URLs, credential parameters removed).
+
     Raises:
         ValueError: if the page is not a material page or has no title.
     """
@@ -229,10 +215,7 @@ def parse_material_detail(
     material_type = _type_from_icon(node) if node is not None else MaterialType.PAGE
 
     body = soup.select_one(".mod_mediaDoc-show .fs-block-body")
-    content = None
-    if body is not None:
-        lines = [ln.strip() for ln in body.get_text("\n").splitlines()]
-        content = "\n".join(ln for ln in lines if ln) or None
+    content = html_to_markdown(body, base_url) if body is not None else None
 
     attachments = _parse_attachments(soup, base_url, page_url)
     # 推測: for a FILE material the uploaded file is the main file (first attachment).
