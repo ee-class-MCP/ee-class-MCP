@@ -6,8 +6,11 @@
 | 檔案 | 路徑 | 內容 |
 |---|---|---|
 | `dashboard_latestEvent.html` | `/dashboard/latestEvent` | 近期事件（作業與期限） |
+| `dashboard_latestEvent_empty.html` | `/dashboard/latestEvent` | 近期事件（沒有資料）。依 ee-class 空表格慣例（參考 `course_homeworkList_42511.html`）由上一檔推導，不是實際擷取；取得真實空白頁後要替換 |
 | `dashboard_latestBulletin.html` | `/dashboard/latestBulletin` | 最新公告 |
 | `course_40286.html` | `/course/40286` | 課程首頁 |
+| `course_examList_40286.html` | `/course/examList/40286` | 測驗列表（15 筆，分數含數字、`0`、`-`、小數，已縮減） |
+| `course_exam_13556.html` | `/course/exam/13556` | 單一測驗頁（屬課程 40339，已縮減） |
 | `course_material_40286.html` | `/course/material/40286` | 教材列表 |
 | `media_doc_257408.html` | `/media/doc/257408` | 單一教材頁（多個附件） |
 | `course_bulletin_40286.html` | `/course/bulletin/40286` | 課程公告列表 |
@@ -16,6 +19,11 @@
 | `course_homeworkList_42511.html` | `/course/homeworkList/42511` | 作業列表（沒有資料） |
 | `course_homework_72152.html` | `/course/homework/72152` | 單一作業頁 |
 | `course_homework_75575.html` | `/course/homework/75575` | 單一作業頁 |
+| `course_homework_73959.html` | `/course/homework/73959` | 單一作業頁（已繳交，有附件） |
+| `course_homework_75167.html` | `/course/homework/75167` | 單一作業頁（草稿） |
+| `course_homework_76598.html` | `/course/homework/76598` | 單一作業頁（未繳交） |
+
+`73959`、`75167`、`76598` 三頁於 2026-12-14 由另一帳號以瀏覽器 view-source 擷取，已依下方規則去識別化。
 
 首頁 `dashboard.html`（`/dashboard`）由 #9 提供，這裡不重複放。
 它和上面的檔案來自不同帳號，所以兩邊的課程清單不一定相同。
@@ -43,3 +51,38 @@
 
 公告標題、公告內文與作業說明已換成假文字（`測試公告 NN`、`測試公告內文 N`、`測試作業說明 N`）。
 課程名稱、作業名稱與教材名稱保留原文。
+
+## 測驗 fixture（#28）
+
+`course_examList_40286.html` 與 `course_exam_13556.html` 由真實頁面縮減而成：
+
+- 列表頁只保留 `#examListTable` 整張表與最小 HTML 骨架。單一測驗頁只保留 body class、麵包屑（含課程連結）、標題區與測驗資訊 `dl`。
+- 頁首、側欄、script、style、meta、使用者名稱、token 與 `ajaxAuth` 等全部移除。
+- 測驗標題換成 `測試測驗 N`，說明換成 `測試測驗說明 1`，課名換成 `測試課程 A`。
+- 測驗與課程代號、日期時間、分數、成績比重、滿分與及格保留原值。
+
+## 檔案下載錯誤頁
+
+ee-class 有三種下載網址：
+
+| 路徑 | 出現在哪裡 |
+|---|---|
+| `/media/docDownload/<id>/?auth=…` | 能在網頁即可展開看的pdf檔 |
+| `/media/download/<id>/?auth=…` | 能在網頁即可展開看的ppt檔 |
+| `/filedownload/<id>` | 作業或教材的附件位置，必須下載才能展開看 |
+
+| 檔案 | 路徑 | 情況 | 狀態碼 | 內容 |
+|---|---|---|---|---|
+| `media_docDownload_not_found.html` | `/media/docDownload/99999999` | 媒體不存在 | 200 | 純文字 `媒體不存在` |
+| `media_download_not_found.html` | `/media/download/99999999` | 媒體不存在 | 200 | 純文字 `媒體不存在` |
+| `filedownload_not_found.html` | `/filedownload/99999999` | 檔案不存在 | 403 | 完整錯誤頁，`.errorMsg` 內為「檔案不存在」 |
+| `media_docDownload_forbidden.html` | `/media/docDownload/257408/` | 權限不足 | 200 | 純文字 `您的權限無法閱讀此頁面` |
+| `media_download_forbidden.html` | `/media/download/257408` | 權限不足 | 200 | 純文字 `此媒體未開放下載` |
+| `filedownload_forbidden.html` | `/filedownload/2793904` | 權限不足 | 403 | 完整錯誤頁，`.errorMsg` 內為「權限不足」 |
+
+### 寫下載程式時注意
+
+- `/media/download`、`/media/docDownload` 出錯時回傳 `200 OK`、`Content-Type: text/html; charset=UTF-8`，內容只有一行純文字，沒有 HTML 標籤。**不能只靠狀態碼判斷下載是否成功**，否則會把錯誤訊息存成檔案。
+- `/filedownload` 出錯時回傳 `403`，內容是完整的 ee-class 錯誤頁。「檔案不存在」和「權限不足」的頁面結構相同，`body` 的 class 都有 `body-layout-error`，只差在 `<title>` 與 `.errorMsg` 的文字。所以只看狀態碼分不出原因，要讀錯誤訊息。
+- `/media/docDownload` 的網址帶有 `auth` 參數，屬於登入憑證，不可寫進 log、fixture 或 issue。
+
