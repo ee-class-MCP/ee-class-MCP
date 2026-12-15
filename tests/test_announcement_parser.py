@@ -63,7 +63,7 @@ def test_content_fixture():
     assert ann.published_at == datetime(2026, 11, 12, tzinfo=TAIPEI)  # bare MM-DD, year from now
     assert ann.content is not None
     assert ann.content.startswith("測試公告內文 1")
-    assert ann.content == "測試公告內文 1\n測試公告內文 2\n測試公告內文 3"
+    assert ann.content == "測試公告內文 1\n\n測試公告內文 2\n\n測試公告內文 3"
     assert str(ann.url) == f"{BASE}/course/bulletin/41374"
     assert ann.attachments == []
 
@@ -217,3 +217,14 @@ def test_course_name_containing_by_is_not_author(tail: str, author: str | None):
     ann = parse_announcement_content(html, "5", "7", title="T", now=NOW)
     assert ann.author == author
     assert ann.published_at == datetime(2026, 11, 12, tzinfo=TAIPEI)
+
+
+def test_content_is_markdown_without_credentials():
+    html = (
+        "<div class='bulletin-content'><p>請看 <b>第一章</b> 的"
+        "<a href='/media/doc/1?auth=SECRET&amp;anticsrf=SECRET'>講義</a></p><p>第二段</p></div>"
+    )
+    ann = parse_announcement_content(html, "5", "7", title="T")
+    assert ann.content == (
+        "請看 **第一章** 的[講義](https://ncueeclass.ncu.edu.tw/media/doc/1)\n\n第二段"
+    )

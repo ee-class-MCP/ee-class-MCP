@@ -7,22 +7,26 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from bs4 import Tag
 from markdownify import MarkdownConverter
 
+# Session-bound access credentials; never let them reach model output (compare lowercased).
+CREDENTIAL_PARAMS = frozenset({"ajaxauth", "auth", "anticsrf"})
+
 _BLANK_LINES = re.compile(r"\n{3,}")
 
 
 def _clean_url(value: str, base_url: str) -> str:
-    """Absolute URL with the session-bound `ajaxAuth` query parameter removed."""
+    """Absolute URL with the session-bound `CREDENTIAL_PARAMS` removed from the query."""
     parts = urlsplit(urljoin(base_url, value))
-    query = urlencode([(k, v) for k, v in parse_qsl(parts.query, True) if k != "ajaxAuth"])
+    params = parse_qsl(parts.query, True)
+    query = urlencode([(k, v) for k, v in params if k.lower() not in CREDENTIAL_PARAMS])
     return urlunsplit(parts._replace(query=query))
 
 
 def html_to_markdown(el: Tag, base_url: str) -> str | None:
     """Convert `el`'s contents to Markdown; `None` when nothing but whitespace remains.
 
-    Works on a copy. Relative `a[href]` / `img[src]` become absolute against `base_url`, the
-    `ajaxAuth` query parameter is dropped (other parameters stay), and `javascript:` links keep
-    only their text.
+    Works on a copy. Relative `a[href]` / `img[src]` become absolute against `base_url`,
+    `CREDENTIAL_PARAMS` are dropped from the query (other parameters stay), and `javascript:`
+    links keep only their text.
     """
     root = copy.copy(el)
     root.name = "div"  # only the contents matter; a `dd` wrapper would add a `:` prefix

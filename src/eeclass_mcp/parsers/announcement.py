@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup, Tag
 from eeclass_mcp.models.announcement import Announcement
 from eeclass_mcp.models.attachment import Attachment
 
+from ._html import CREDENTIAL_PARAMS, html_to_markdown
 from ._time import TAIPEI, parse_ee_datetime
 from .assignment import DEFAULT_BASE_URL
 
@@ -33,14 +34,13 @@ _BLANK_DATES = {"", "-"}
 # The author is the trailing ", by NAME"; course names may contain "by" too.
 _META_AUTHOR = re.compile(r"(?:^|,)\s*by\s+([^,]+?)\s*$")
 _FILEDOWNLOAD_HREF = re.compile(r"^/filedownload/(\d+)")
-_CREDENTIAL_PARAMS = {"ajaxauth", "auth", "anticsrf"}
 _META_DATE = re.compile(
     r"公告日期:?\s*(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?)"
 )
 
 
 _DATE_ONLY = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
-_MONTH_DAY = re.compile(r"^(\d{1,2})-(\d{1,2})$")
+_MONTH_DAY = re.compile(r"^\d{1,2}-\d{1,2}$")
 
 
 def _reference_now(now: datetime | None) -> datetime:
@@ -49,23 +49,6 @@ def _reference_now(now: datetime | None) -> datetime:
     if current.tzinfo is None:
         current = current.replace(tzinfo=TAIPEI)
     return current.astimezone(TAIPEI)
-
-
-def _closest_year_date(month: int, day: int, reference: datetime) -> datetime:
-    """Midnight of ``MM-DD`` in the year (before, of or after ``reference``) closest to it.
-
-    Same rule as ``_time.parse_ee_datetime`` uses for ``MM-DD HH:MM``: on 01-02 a page showing
-    ``12-28`` means last December. Impossible dates (``02-29`` in a non-leap year) are skipped.
-    """
-    candidates: list[datetime] = []
-    for year in (reference.year - 1, reference.year, reference.year + 1):
-        try:
-            candidates.append(datetime(year, month, day, tzinfo=TAIPEI))
-        except ValueError:
-            continue
-    if not candidates:
-        raise ValueError(f"Invalid month-day: {month:02d}-{day:02d}")
-    return min(candidates, key=lambda c: abs(c - reference))
 
 
 def _lenient_datetime(text: str, now: datetime | None) -> datetime | None:
@@ -81,8 +64,9 @@ def _lenient_datetime(text: str, now: datetime | None) -> datetime | None:
         if m := _DATE_ONLY.match(value):
             year, month, day = (int(g) for g in m.groups())
             return datetime(year, month, day, tzinfo=TAIPEI)
-        if m := _MONTH_DAY.match(value):
-            return _closest_year_date(int(m.group(1)), int(m.group(2)), reference)
+        if _MONTH_DAY.match(value):
+            # Shares the closest-year rule; 00:00 because this is a publish date.
+            return parse_ee_datetime(f"{value} 00:00", now=reference)
         return parse_ee_datetime(value, now=reference)
     except ValueError:
         logger.warning("Could not parse announcement date %r; leaving published_at empty.", value)
@@ -141,7 +125,7 @@ def parse_announcements(
 
 
 def _has_credential(url: str) -> bool:
-    return any(k.lower() in _CREDENTIAL_PARAMS for k, _ in parse_qsl(urlparse(url).query))
+    return any(k.lower() in CREDENTIAL_PARAMS for k, _ in parse_qsl(urlparse(url).query))
 
 
 def _parse_content_attachments(root: Tag, base_url: str, fallback_url: str) -> list[Attachment]:
@@ -179,6 +163,7 @@ def parse_announcement_content(
     """Parse a single announcement page (``/bulletin/content/?id=...``).
 
     The page itself carries no title, so the caller passes ``title`` from the list.
+    ``content`` is Markdown (absolute URLs, credential parameters removed).
 
     Raises:
         ValueError: if no title is available or the page is not an announcement.
@@ -191,8 +176,7 @@ def parse_announcement_content(
     if not resolved_title:
         raise ValueError("Announcement title must not be empty.")
 
-    lines = [line.strip() for line in body.get_text("\n").splitlines()]
-    content = "\n".join(line for line in lines if line) or None
+    content = html_to_markdown(body, base_url)
 
     author: str | None = None
     published_at: datetime | None = None
