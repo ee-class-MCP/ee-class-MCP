@@ -28,6 +28,8 @@ _UPLOAD_BUTTON = re.compile(r"^\s*上傳檔案\s*$")
 _UPLOAD_BASE_MS = 60_000
 _UPLOAD_BYTES_PER_MS = 1_000  # assume at least 1 MB/s
 _POLL_SECONDS = 0.1
+_EDIT_PATH = "/homework/editReport/"
+_LOGIN_PATH = "/index/login"
 
 # The page checks the editor through fmc.getEditor; the textarea is the fallback without fmc.
 _READ_CONTENT = """() => {
@@ -38,6 +40,11 @@ _WRITE_CONTENT = """(html) => {
     document.querySelector('#media-edit-form_content').value = html;
     if (window.fmc && fmc.setValue) { fmc.setValue('content', html); }
 }"""
+
+
+def _url_path(url: str) -> str:
+    """Only the path counts: a query such as ``next=/homework/...`` names another page."""
+    return urlsplit(url).path
 
 
 class BrowserReportForm:
@@ -162,7 +169,7 @@ class BrowserReportForm:
         while True:
             self._raise_on_alert("save")
             for url in self._navigated:
-                if match := _REPORT_PATH.fullmatch(urlsplit(url).path):
+                if match := _REPORT_PATH.fullmatch(_url_path(url)):
                     await self._page.wait_for_load_state()
                     return match[1]
             if time.monotonic() > deadline:
@@ -190,7 +197,7 @@ async def attach_report_form(
             timeout=timeout_ms
         )
         deadline = time.monotonic() + timeout_ms / 1000
-        while not (frames := [f for f in page.frames if "/homework/editReport/" in f.url]):
+        while not (frames := [f for f in page.frames if _url_path(f.url).startswith(_EDIT_PATH)]):
             if time.monotonic() > deadline:
                 raise EeClassClientError(f"Pressing {button!r} did not open the report form")
             await asyncio.sleep(_POLL_SECONDS)
@@ -239,7 +246,7 @@ async def open_report_form(
                 await page.goto(f"{base_url}{page_path}", timeout=timeout_ms)
             except PlaywrightError as error:
                 raise EeClassClientError(f"Could not open {page_path}: {error}") from error
-            if "/index/login" in page.url.lower():
+            if _url_path(page.url).lower().startswith(_LOGIN_PATH):
                 raise SessionExpiredError("ee-class asked to log in again while opening the form")
             form = await attach_report_form(page, button, timeout_ms=timeout_ms)
             try:

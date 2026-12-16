@@ -8,8 +8,8 @@ import http.server
 import inspect
 import threading
 import zipfile
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 import httpx
@@ -709,6 +709,69 @@ async def test_fr009_report_page_with_query_still_gives_report_id(page: Page) ->
     await serve(page, "top.location.href='/homework/report/1898030/?tab=1#top'")
     form = await attach_report_form(page, "編輯", timeout_ms=3000)
     assert await form.save() == "1898030"
+
+
+@pytest.mark.parametrize(
+    "decoy", ["/decoy/?next=/homework/editReport/", "/decoy/#/homework/editReport/?id=1"]
+)
+async def test_fr009_frame_with_form_path_only_in_query_or_fragment_is_not_the_form(
+    page: Page, decoy: str
+) -> None:
+    # The decoy frame even holds a form, so only its URL path can tell it apart.
+    report = REPORT_PAGE.replace("/homework/editReport/?id=1", decoy)
+
+    async def handle(route: Route) -> None:
+        path = route.request.url.removeprefix(BASE)
+        body = form_page("") if path.startswith("/decoy/") else report
+        await route.fulfill(body=body, content_type="text/html; charset=utf-8")
+
+    await page.route(f"{BASE}/**", handle)
+    await page.goto(f"{BASE}/homework/report/1/")
+    with pytest.raises(EeClassClientError, match="did not open the report form"):
+        await attach_report_form(page, "編輯", timeout_ms=1500)
+
+
+@contextmanager
+def local_ee_class() -> Iterator[str]:
+    """A local server: the form under /homework/editReport/, the report page elsewhere."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - name required by BaseHTTPRequestHandler
+            editing = self.path.startswith("/homework/editReport/")
+            body = (form_page("") if editing else REPORT_PAGE).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.parametrize(
+    "page_path", ["/homework/report/1/?next=/index/login", "/homework/report/1/#/index/login"]
+)
+async def test_fr011_login_path_only_in_query_or_fragment_is_not_a_login_page(
+    page_path: str,
+) -> None:
+    with local_ee_class() as base:
+        async with open_report_form(base, {}, page_path, "編輯", timeout_ms=3000) as form:
+            assert (await form.read()).title == "使用者01_BA3"
+
+
+@pytest.mark.parametrize("page_path", ["/index/login?next=/homework/report/1/", "/Index/Login"])
+async def test_fr011_redirect_to_login_page_raises_session_expired(page_path: str) -> None:
+    with local_ee_class() as base, pytest.raises(SessionExpiredError):
+        async with open_report_form(base, {}, page_path, "編輯", timeout_ms=3000):
+            pass
 
 
 # --- FR-013: the client the server uses offers the method with the protocol's signature ---
