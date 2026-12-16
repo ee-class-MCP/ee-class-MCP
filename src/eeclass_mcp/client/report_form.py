@@ -115,6 +115,10 @@ async def fill_report_form(
             "replace_all to upload new files"
         )
     replace = bool(files) and policy == ExistingAttachmentPolicy.REPLACE_ALL
+    if replace and "" in old_ids:
+        raise EeClassClientError(
+            "An existing attachment has no delete button; not changing anything"
+        )
     content_html = current.content_html if content is None else text_to_content_html(content)
     attachment_count = (0 if replace else len(old_ids)) + len(files)
     if content_html == "" and attachment_count == 0:

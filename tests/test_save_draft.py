@@ -550,6 +550,31 @@ async def test_con004_failed_upload_keeps_old_attachments_and_does_not_save(
     assert form.saved is False
 
 
+@pytest.mark.parametrize(
+    "attachments",
+    [
+        [FormAttachment("", "locked1.pdf"), FormAttachment("", "locked2.pdf")],
+        [FormAttachment("11", "old1.pdf"), FormAttachment("", "locked.pdf")],
+    ],
+    ids=["none-deletable", "half-deletable"],
+)
+async def test_fr007_replace_all_with_undeletable_old_attachment_raises_before_any_change(
+    tmp_path: Path, attachments: list[FormAttachment]
+) -> None:
+    form = FakeForm(title="舊標題", content_html="舊內容", attachments=attachments)
+    with pytest.raises(EeClassClientError, match="no delete button"):
+        await run(
+            draft_pages(*[a.filename for a in attachments]),
+            FakeBrowser(form),
+            title="新標題",
+            content="新內容",
+            file_paths=[small_file(tmp_path, "new.pdf")],
+            existing_attachment_policy=ExistingAttachmentPolicy.REPLACE_ALL,
+        )
+    assert form.calls == []
+    assert (form.title, form.content_html, form.attachments) == ("舊標題", "舊內容", attachments)
+
+
 async def test_fr007_policy_given_as_plain_string_is_honoured(tmp_path: Path) -> None:
     form = draft_form()
     await run(
@@ -658,6 +683,30 @@ async def test_fr009_no_return_to_report_page_raises_instead_of_waiting(page: Pa
 
 async def test_fr009_return_to_report_page_gives_report_id(page: Page) -> None:
     await serve(page, "top.location.href='/homework/report/1898030/'")
+    form = await attach_report_form(page, "編輯", timeout_ms=3000)
+    assert await form.save() == "1898030"
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/index/login?next=/homework/report/1898030/",
+        "/index/login?next=%2Fhomework%2Freport%2F1898030%2F",
+        "/index/error#/homework/report/1898030/",
+        "/x/homework/report/1898030/",
+    ],
+)
+async def test_fr009_report_path_only_in_query_or_fragment_is_not_a_return(
+    page: Page, target: str
+) -> None:
+    await serve(page, f"top.location.href='{target}'")
+    form = await attach_report_form(page, "編輯", timeout_ms=1500)
+    with pytest.raises(EeClassClientError, match="report page"):
+        await form.save()
+
+
+async def test_fr009_report_page_with_query_still_gives_report_id(page: Page) -> None:
+    await serve(page, "top.location.href='/homework/report/1898030/?tab=1#top'")
     form = await attach_report_form(page, "編輯", timeout_ms=3000)
     assert await form.save() == "1898030"
 

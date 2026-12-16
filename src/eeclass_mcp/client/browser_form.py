@@ -12,12 +12,14 @@ import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.async_api import BrowserContext, Dialog, Frame, Page, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
 from eeclass_mcp.client.protocol import EeClassClientError, SessionExpiredError
 from eeclass_mcp.client.report_form import FormAttachment, FormSnapshot
+from eeclass_mcp.client.report_state import _REPORT_PATH
 
 _FORM = "#media-edit-form"
 _FILE_LIST = "#media-edit-form_collapse_filelist li"
@@ -25,7 +27,6 @@ _UPLOAD_MODAL = "#media-edit-form_content_uploadModal"
 _UPLOAD_BUTTON = re.compile(r"^\s*上傳檔案\s*$")
 _UPLOAD_BASE_MS = 60_000
 _UPLOAD_BYTES_PER_MS = 1_000  # assume at least 1 MB/s
-_REPORT_URL = re.compile(r"/homework/report/([0-9]+)/?(?:[?#]|$)")
 _POLL_SECONDS = 0.1
 
 # The page checks the editor through fmc.getEditor; the textarea is the fallback without fmc.
@@ -161,7 +162,7 @@ class BrowserReportForm:
         while True:
             self._raise_on_alert("save")
             for url in self._navigated:
-                if match := _REPORT_URL.search(url):
+                if match := _REPORT_PATH.fullmatch(urlsplit(url).path):
                     await self._page.wait_for_load_state()
                     return match[1]
             if time.monotonic() > deadline:
