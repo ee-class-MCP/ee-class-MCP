@@ -2,6 +2,11 @@
 
 from .announcement import Announcement
 from .assignment import Assignment, AssignmentStatus
+from .assignment_submission import (
+    AssignmentSubmissionAction,
+    AssignmentSubmissionResult,
+    ExistingAttachmentPolicy,
+)
 from .attachment import Attachment
 from .auth import AuthStatus, LoginResult, LogoutResult
 from .course import Course
@@ -16,6 +21,8 @@ __all__ = [
     "Announcement",
     "Assignment",
     "AssignmentStatus",
+    "AssignmentSubmissionAction",
+    "AssignmentSubmissionResult",
     "Attachment",
     "AuthStatus",
     "LoginResult",
@@ -26,6 +33,7 @@ __all__ = [
     "DownloadedFile",
     "Event",
     "EventType",
+    "ExistingAttachmentPolicy",
     "MaterialItem",
     "MaterialSource",
     "MaterialType",

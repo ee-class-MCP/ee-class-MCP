@@ -3,8 +3,14 @@
 Both teams develop against these Protocols and exceptions so work can proceed in parallel.
 """
 
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from eeclass_mcp.models.assignment_submission import (
+    AssignmentSubmissionResult,
+    ExistingAttachmentPolicy,
+)
 from eeclass_mcp.models.auth import AuthStatus
 from eeclass_mcp.models.download import DownloadedFile
 
@@ -19,6 +25,38 @@ class AuthenticationError(EeClassClientError):
 
 class SessionExpiredError(EeClassClientError):
     """Raised when session cookies expire and re-authentication fails."""
+
+
+class AssignmentNotEditableError(EeClassClientError):
+    """Raised when an assignment's deadline has passed or it is otherwise locked."""
+
+
+class NotGroupLeaderError(EeClassClientError):
+    """Raised when a non-leader member tries to act on a group assignment."""
+
+
+class AttachmentFileNotFoundError(EeClassClientError):
+    """Raised when a given local file path does not exist."""
+
+
+class AttachmentTooLargeError(EeClassClientError):
+    """Raised when a given file exceeds the 500 MB per-file limit."""
+
+
+class AssignmentAlreadySubmittedError(EeClassClientError):
+    """Raised when saving a draft or submitting while already submitted (must withdraw first)."""
+
+
+class DraftNotDeletableError(EeClassClientError):
+    """Raised when a draft cannot be deleted in its current state."""
+
+
+class AttachmentPolicyRequiredError(EeClassClientError):
+    """Raised when existing attachments and new files are both present without a stated policy."""
+
+
+class EmptySubmissionError(EeClassClientError):
+    """Raised when saving/submitting with no title, content, attachments, or existing draft."""
 
 
 @runtime_checkable
@@ -64,6 +102,49 @@ class EeClassClient(Protocol):
         filename: str | None = None,
     ) -> DownloadedFile:
         """Download an attachment to the local download directory."""
+        ...
+
+    async def save_assignment_draft(
+        self,
+        assignment_id: str,
+        *,
+        title: str | None = None,
+        content: str | None = None,
+        file_paths: Sequence[Path | str] | None = None,
+        existing_attachment_policy: ExistingAttachmentPolicy | None = None,
+    ) -> AssignmentSubmissionResult:
+        """Save an assignment as a draft without submitting it.
+
+        Omitted fields keep their current saved value. ``existing_attachment_policy``
+        is required when the assignment already has attachments and ``file_paths``
+        is also given.
+        """
+        ...
+
+    async def submit_assignment(
+        self,
+        assignment_id: str,
+        *,
+        title: str | None = None,
+        content: str | None = None,
+        file_paths: Sequence[Path | str] | None = None,
+        existing_attachment_policy: ExistingAttachmentPolicy | None = None,
+    ) -> AssignmentSubmissionResult:
+        """Submit an assignment for grading.
+
+        Called with no optional arguments, submits the existing draft as-is;
+        otherwise saves the given fields first and then submits. A submitted
+        assignment must be withdrawn before it can be edited or re-drafted;
+        this does not withdraw automatically.
+        """
+        ...
+
+    async def withdraw_assignment(self, assignment_id: str) -> AssignmentSubmissionResult:
+        """Withdraw an already-submitted assignment back to the drafted state."""
+        ...
+
+    async def delete_assignment_draft(self, assignment_id: str) -> AssignmentSubmissionResult:
+        """Delete an assignment's unsubmitted draft. Only valid while in the drafted state."""
         ...
 
     async def close(self) -> None:
