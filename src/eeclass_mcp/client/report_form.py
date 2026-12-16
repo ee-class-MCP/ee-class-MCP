@@ -6,6 +6,7 @@ same way. The browser itself sits behind ``ReportForm``; ``browser_form`` implem
 """
 
 import html
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -194,15 +195,31 @@ def text_to_content_html(text: str) -> str:
     return "<br>".join(html.escape(line, quote=False) for line in lines)
 
 
-def content_html_to_text(content_html: str) -> str:
-    """Inverse of ``text_to_content_html`` for the content shown on the report page.
+_SOURCE_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+_LINE_BLOCKS = ("div", "p")
 
-    shortcut: only ``<br>`` becomes a line break and the outer whitespace is the page template's;
-    handle ``<p>``/``<div>`` lines if ee-class ever rewrites the saved HTML.
+
+def content_html_to_text(content_html: str) -> str:
+    """The text the editor shows for ``content_html``: the inverse of ``text_to_content_html``.
+
+    Line breaks in the HTML source are the editor's formatting (it writes ``<br>`` as
+    ``"\r\n<br />\r\n"``); lines come from ``<br>`` and from the ``<div>`` each Enter makes.
+    The outer whitespace is the page template's.
+    shortcut: blocks nested inside blocks and other block tags are not separated into lines.
     """
-    soup = BeautifulSoup(content_html.strip(), "lxml")
+    soup = BeautifulSoup(_SOURCE_LINE_BREAK.sub("", content_html.strip()), "lxml")
     for line_break in soup.find_all("br"):
-        line_break.replace_with("\n")
+        parent = line_break.parent
+        if parent.name in _LINE_BLOCKS and len(parent.contents) == 1:
+            line_break.extract()  # <div><br></div> is one empty line, made by the div itself
+        else:
+            line_break.replace_with("\n")
+    for block in soup.find_all(_LINE_BLOCKS):
+        if block.previous_sibling is not None:
+            block.insert_before("\n")
+        following = block.next_sibling
+        if following is not None and getattr(following, "name", None) not in _LINE_BLOCKS:
+            block.insert_after("\n")
     return soup.get_text()
 
 

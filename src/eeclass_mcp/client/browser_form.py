@@ -18,7 +18,12 @@ from playwright.async_api import BrowserContext, Dialog, Frame, Page, async_play
 from playwright.async_api import Error as PlaywrightError
 
 from eeclass_mcp.client.protocol import EeClassClientError, SessionExpiredError
-from eeclass_mcp.client.report_form import FormAttachment, FormSnapshot, PressOutcome
+from eeclass_mcp.client.report_form import (
+    FormAttachment,
+    FormSnapshot,
+    PressOutcome,
+    content_html_to_text,
+)
 from eeclass_mcp.client.report_state import _REPORT_PATH
 
 _FORM = "#media-edit-form"
@@ -41,10 +46,16 @@ _READ_CONTENT = """() => {
     const editor = window.fmc && fmc.getEditor ? fmc.getEditor('media-edit-form', 'content') : null;
     return editor ? editor.value : document.querySelector('#media-edit-form_content').value;
 }"""
+# fmc.setValue does nothing for an editor field; the editor itself is fs.rteditor (rteditor.js).
 _WRITE_CONTENT = """(html) => {
-    document.querySelector('#media-edit-form_content').value = html;
-    if (window.fmc && fmc.setValue) { fmc.setValue('content', html); }
+    const textarea = document.querySelector('#media-edit-form_content');
+    if (window.fs && fs.rteditor && fs.rteditor.setValue) {
+        fs.rteditor.setValue(textarea.id, html);
+    } else {
+        textarea.value = html;
+    }
 }"""
+_OUTER_SPACES = " \u00a0"  # the editor drops them at the start, as when typing into the page
 
 
 def _url_path(url: str) -> str:
@@ -99,7 +110,14 @@ class BrowserReportForm:
 
     async def set_content_html(self, html: str) -> None:
         await self._frame.evaluate(_WRITE_CONTENT, html)
-        if (await self._frame.evaluate(_READ_CONTENT) or "") != html:
+        held = await self._frame.evaluate(_READ_CONTENT) or ""
+        # The editor rewrites the HTML (line breaks, quotes as entities), so the text is compared.
+        if html == "":
+            accepted = held == ""
+        else:
+            wanted = content_html_to_text(html).strip(_OUTER_SPACES)
+            accepted = held != "" and content_html_to_text(held).strip(_OUTER_SPACES) == wanted
+        if not accepted:
             raise EeClassClientError("The form editor did not accept the new content")
 
     async def upload(self, paths: list[Path]) -> None:

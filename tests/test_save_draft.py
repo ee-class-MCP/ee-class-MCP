@@ -39,7 +39,12 @@ from eeclass_mcp.client.protocol import (
     SessionExpiredError,
     SubmissionAttachment,
 )
-from eeclass_mcp.client.report_form import FormAttachment, FormSnapshot, text_to_content_html
+from eeclass_mcp.client.report_form import (
+    FormAttachment,
+    FormSnapshot,
+    content_html_to_text,
+    text_to_content_html,
+)
 from eeclass_mcp.client.save_draft import save_draft
 from eeclass_mcp.config import Settings
 from eeclass_mcp.models.assignment import AssignmentStatus
@@ -937,3 +942,99 @@ async def test_failure_saves_screenshot_and_trace_without_cookies(tmp_path: Path
         for name in archive.namelist():
             assert secret.encode() not in archive.read(name), name
     assert secret not in str(raised.value) + notes
+
+
+# --- The form editor (010 FR-001 first live run: "did not accept the new content") ---
+# A minimal stand-in for ee-class's fmc.js and rteditor.js, behaving as the originals were seen to
+# offline: fmc.setValue has no case for an editor field and does nothing; the editor is written
+# through fs.rteditor.setValue and read through fmc.getEditor; reading back rewrites the HTML
+# (<br> as "\r\n<br />\r\n", quotes as entities, leading spaces dropped) but keeps the text.
+EDITOR = """
+<script>
+ const stored = {};
+ window.EDITOR_BEHAVIOUR = 'EDITOR_MODE';
+ window.fmc = {
+  setValue(id, value) {},
+  getEditor(formId, id) {
+   const name = document.querySelector('#' + formId + ' [name=' + id + ']').id;
+   return {id: id, value: fs.rteditor.getValue(name)};
+  },
+ };
+ window.fs = {rteditor: {
+  setValue(name, html) {
+   if (EDITOR_BEHAVIOUR === 'ignores') { return; }
+   let value = html.replace(/^[ \\u00a0]+/, '').split('<br>').join('\\r\\n<br />\\r\\n')
+    .replace(/^\\r\\n/, '').replace(/\\r\\n$/, '')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+   if (EDITOR_BEHAVIOUR === 'loses-text') { value = value.slice(0, -1); }
+   if (EDITOR_BEHAVIOUR === 'adds-text') { value = value + 'x'; }
+   stored[name] = value;
+  },
+  getValue(name) {
+   const value = stored[name] || '';
+   return value.replace(/<[^>]*>/g, '').trim() === '' ? '' : value;
+  },
+ }};
+</script>"""
+
+EDITOR_SAMPLE = (
+    "eeclass_mcp_test_內容\n第二行  中間兩個空白\n\n"
+    "<b>不是粗體</b> 1 < 2 > 0 & &amp; \"雙引號\" '單引號'"
+)
+
+
+async def test_editor_gets_the_text_through_rteditor_and_keeps_it(page: Page) -> None:
+    await serve(page, "", EDITOR.replace("EDITOR_MODE", "keeps-text"))
+    form = await attach_report_form(page, "編輯", timeout_ms=3000)
+
+    await form.set_content_html(text_to_content_html(EDITOR_SAMPLE))
+
+    assert content_html_to_text((await form.read()).content_html) == EDITOR_SAMPLE
+
+
+async def test_editor_cleared_reads_back_empty(page: Page) -> None:
+    await serve(page, "", EDITOR.replace("EDITOR_MODE", "keeps-text"))
+    form = await attach_report_form(page, "編輯", timeout_ms=3000)
+    await form.set_content_html(text_to_content_html("舊內容"))
+
+    await form.set_content_html("")
+
+    assert (await form.read()).content_html == ""
+
+
+@pytest.mark.parametrize("behaviour", ["ignores", "loses-text", "adds-text"])
+async def test_editor_not_holding_the_text_raises(page: Page, behaviour: str) -> None:
+    await serve(page, "", EDITOR.replace("EDITOR_MODE", behaviour))
+    form = await attach_report_form(page, "編輯", timeout_ms=3000)
+    with pytest.raises(EeClassClientError, match="editor"):
+        await form.set_content_html(text_to_content_html("第一行\n第二行"))
+
+
+async def test_editor_dropping_leading_spaces_is_accepted(page: Page) -> None:
+    # The editor drops spaces at the start of the content, as when typing into the page.
+    await serve(page, "", EDITOR.replace("EDITOR_MODE", "keeps-text"))
+    form = await attach_report_form(page, "編輯", timeout_ms=3000)
+    await form.set_content_html(text_to_content_html(" 頭空白"))
+    assert content_html_to_text((await form.read()).content_html) == "頭空白"
+
+
+@pytest.mark.parametrize(
+    ("editor_html", "text"),
+    [
+        # Read back from the original editor (rte_try.py, 2026-12-16).
+        ("第一行\r\n<br />\r\n第二行", "第一行\n第二行"),
+        ("a\r\n<br />\r\n<br />\r\nb", "a\n\nb"),
+        ("尾端換行\r\n<br />", "尾端換行\n"),
+        ("<br />\r\n開頭換行", "\n開頭換行"),
+        ("&quot;雙&quot; &#39;單&#39;", "\"雙\" '單'"),
+        ("中間  兩個空白", "中間  兩個空白"),
+        # Typed into the page: Enter makes a <div> per line.
+        ("<div>第一行</div>\r\n<div>第二行</div>", "第一行\n第二行"),
+        ("<div>a</div>\r\n<div><br /></div>\r\n<div>b</div>", "a\n\nb"),
+        ("<div>單行</div>", "單行"),
+        ("<div>a</div><div>b</div>", "a\nb"),
+        ("x<div>a</div>y", "x\na\ny"),
+    ],
+)
+def test_editor_html_reads_as_the_text_shown(editor_html: str, text: str) -> None:
+    assert content_html_to_text(editor_html) == text
