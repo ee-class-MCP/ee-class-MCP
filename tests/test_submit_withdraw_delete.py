@@ -7,6 +7,7 @@ the form itself is the ``FakeForm`` of the spec 008 tests.
 import asyncio
 import http.server
 import inspect
+import re
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -626,6 +627,14 @@ for (const el of document.querySelectorAll(
   });
 }
 </script></body>"""
+# The site's script, style and image files are not in the fixtures; asking for them only costs time.
+SITE_FILES = re.compile(r"<script[^>]*\bsrc=[^>]*>\s*</script>|<link\b[^>]*>|<img\b[^>]*>")
+
+
+def clickable(report: str, script: str) -> str:
+    return SITE_FILES.sub("", report).replace("</body>", ON_CLICK.replace("SCRIPT", script))
+
+
 BUTTONS = [
     (DRAFT[REPORT], "繳交", "確定要送出繳交?"),
     (SUBMITTED[REPORT], "收回作業", "收回作業繼續修改?"),
@@ -652,7 +661,7 @@ async def show(page: Page, report: str, script: str) -> None:
     async def handle(route: Route) -> None:
         path = route.request.url.removeprefix(BASE)
         if path == REPORT:
-            body = report.replace("</body>", ON_CLICK.replace("SCRIPT", script))
+            body = clickable(report, script)
             await route.fulfill(body=body, content_type="text/html; charset=utf-8")
         elif path in ("/moved", "/course/homework/76640"):
             await route.fulfill(body="moved", content_type="text/html")
@@ -824,7 +833,7 @@ def serving(site: LocalEeClass) -> Iterator[str]:
                 self.end_headers()
                 return
             status, html = site.respond(self.command, self.path, self.headers.get("Cookie", ""))
-            body = html.replace("</body>", ON_CLICK.replace("SCRIPT", LOCAL_CLICK)).encode()
+            body = clickable(html, LOCAL_CLICK).encode()
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
