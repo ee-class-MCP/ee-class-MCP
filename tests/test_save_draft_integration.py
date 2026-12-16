@@ -34,6 +34,8 @@ async def test_fr014_keep_and_add_uploads_test_file_to_final_project_draft(
     pytest.importorskip("keyring", reason="run with: uv run --with keyring pytest -m integration")
     settings = Settings()
     client = HttpxEeClassClient(settings, KeyringLoginProvider(settings.base_url))
+    # On failure the error note names the screenshot and trace saved here (no cookies inside).
+    client.browser_artifacts_dir = tmp_path / "browser"
     try:
         assignment = detect_report_state(await client.get_html(f"/course/homework/{ASSIGNMENT_ID}"))
         before = []

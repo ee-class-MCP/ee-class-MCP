@@ -92,6 +92,8 @@ class HttpxEeClassClient:
         self._owns_client = http_client is None
         self._auth_lock = asyncio.Lock()
         self._authenticated = False
+        self.browser_artifacts_dir: Path | None = None
+        """Where a failed report-form run saves a screenshot and trace; ``None`` saves nothing."""
 
     async def ensure_authenticated(self, *, force: bool = False) -> None:
         """Ensure session cookies are loaded, using an async lock to avoid duplicate logins."""
@@ -244,6 +246,7 @@ class HttpxEeClassClient:
             button,
             headless=self._settings.headless,
             timeout_ms=self._settings.request_timeout * 1000,
+            artifacts_dir=self.browser_artifacts_dir,
         )
 
     async def close(self) -> None:

@@ -4,7 +4,10 @@ The browser is replaced by ``FakeForm`` and the HTTP layer by ``FakePages``; pag
 the de-identified fixtures in ``tests/fixtures``.
 """
 
+import http.server
 import inspect
+import threading
+import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,7 +16,11 @@ import httpx
 import pytest
 from playwright.async_api import Page, Route, async_playwright
 
-from eeclass_mcp.client.browser_form import attach_report_form
+from eeclass_mcp.client.browser_form import (
+    attach_report_form,
+    open_report_form,
+    upload_timeout_ms,
+)
 from eeclass_mcp.client.http_client import HttpxEeClassClient
 from eeclass_mcp.client.protocol import (
     MAX_ATTACHMENT_SIZE_BYTES,
@@ -602,14 +609,14 @@ REPORT_PAGE = """<html><body>
 </body></html>"""
 
 
-def form_page(save_script: str) -> str:
+def form_page(save_script: str, upload_html: str = "") -> str:
     return f"""<html><body>
 <form id="media-edit-form">
  <input type="text" name="title" value="使用者01_BA3">
  <textarea id="media-edit-form_content" name="content"></textarea>
  <div id="media-edit-form_collapse_filelist"></div>
  <button type="button" onclick="{save_script}"><span class="text">暫存</span></button>
-</form></body></html>"""
+</form>{upload_html}</body></html>"""
 
 
 @pytest.fixture
@@ -622,10 +629,13 @@ async def page() -> AsyncIterator[Page]:
             await browser.close()
 
 
-async def serve(page: Page, save_script: str) -> None:
+async def serve(page: Page, save_script: str, upload_html: str = "") -> None:
     async def handle(route: Route) -> None:
         path = route.request.url.removeprefix(BASE)
-        body = form_page(save_script) if path.startswith("/homework/editReport/") else REPORT_PAGE
+        if path.startswith("/homework/editReport/"):
+            body = form_page(save_script, upload_html)
+        else:
+            body = REPORT_PAGE
         await route.fulfill(body=body, content_type="text/html; charset=utf-8")
 
     await page.route(f"{BASE}/**", handle)
@@ -701,3 +711,117 @@ async def test_fr006_form_listing_fewer_attachments_than_report_page_raises_befo
     with pytest.raises(EeClassClientError, match="attachment"):
         await run(pages, FakeBrowser(form), file_paths=[small_file(tmp_path)])
     assert form.calls == []
+
+
+# --- Upload through the 上傳檔案 dialog (FR-001 / FR-007; FR-014 run failed with 0 listed) ---
+# Same ids, classes and labels as the uploadModal in homework_editReport_76598_edit.html. The real
+# behaviour lives in ee-class's uploadArea.js / fmc.js, which the fixtures do not include; this
+# page encodes the assumption that files only count when the dialog is open, and reach the form
+# list once the finished upload's 關閉 button is pressed.
+UPLOAD_DIALOG = """
+<button id="open-upload" type="button"><span class="text">上傳檔案</span></button>
+<div id="media-edit-form_content_uploadModal" class="fs-uploadModal modal fade choosable"
+     style="display:none">
+ <button type="button" class="close" data-dismiss="modal">&times;</button>
+ <div id="media-edit-form_content_uploadModal-area" class="fs-uploadArea">
+  <ul class="files-container"></ul>
+  <input type="file" name="files[]" multiple>
+ </div>
+ <div class="buttons text-center" hidden>
+  <button type="button" class="btn btn-primary btn-xs close-btn"><span>關閉</span></button>
+ </div>
+</div>
+<script>
+ const modal = document.getElementById('media-edit-form_content_uploadModal');
+ const input = modal.querySelector('input[type=file]');
+ const pending = modal.querySelector('.files-container');
+ document.getElementById('open-upload').onclick = () => { modal.style.display = 'block'; };
+ input.onchange = () => {
+  if (modal.style.display !== 'block' || UPLOAD_NEVER_FINISHES) { return; }
+  for (const file of input.files) {
+   const li = document.createElement('li'); li.textContent = file.name; pending.appendChild(li);
+  }
+  modal.querySelector('.buttons').hidden = false;
+ };
+ modal.querySelector('.close-btn').onclick = () => {
+  modal.style.display = 'none';
+  const list = document.getElementById('media-edit-form_collapse_filelist');
+  const ul = list.querySelector('ul') || list.appendChild(document.createElement('ul'));
+  for (const li of [...pending.children]) {
+   const item = document.createElement('li');
+   item.innerHTML = '<a href="#">' + li.textContent + '</a>' +
+     '<button type="button" class="close" data-role="delete" data-id="9">x</button>';
+   ul.appendChild(item); li.remove();
+  }
+ };
+</script>"""
+
+
+async def test_upload_goes_through_the_upload_dialog(page: Page, tmp_path: Path) -> None:
+    await serve(page, "", UPLOAD_DIALOG.replace("UPLOAD_NEVER_FINISHES", "false"))
+    form = await attach_report_form(page, "編輯", timeout_ms=3000, upload_timeout_ms=3000)
+
+    await form.upload([small_file(tmp_path, "new.txt")])
+
+    assert [a.filename for a in (await form.read()).attachments] == ["new.txt"]
+
+
+async def test_upload_timeout_reports_what_the_dialog_shows(page: Page, tmp_path: Path) -> None:
+    await serve(page, "", UPLOAD_DIALOG.replace("UPLOAD_NEVER_FINISHES", "true"))
+    form = await attach_report_form(page, "編輯", timeout_ms=3000, upload_timeout_ms=1500)
+
+    with pytest.raises(EeClassClientError, match="upload dialog visible=True"):
+        await form.upload([small_file(tmp_path, "new.txt")])
+
+
+def test_upload_timeout_grows_with_file_size(tmp_path: Path) -> None:
+    # 60 s for any upload plus 1 s per MB (1 MB/s or faster); 4 bytes -> 60 s.
+    assert upload_timeout_ms([small_file(tmp_path)]) == 60_000
+    big = tmp_path / "big.bin"
+    with big.open("wb") as handle:
+        handle.truncate(10_000_000)
+    assert upload_timeout_ms([small_file(tmp_path), big]) == 70_000
+
+
+async def test_failure_saves_screenshot_and_trace_without_cookies(tmp_path: Path) -> None:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - name required by BaseHTTPRequestHandler
+            body = REPORT_PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    secret = "secret-cookie-value-123"
+    try:
+        with pytest.raises(EeClassClientError) as raised:
+            # The page has 編輯 but no 交作業, so opening the form fails.
+            async with open_report_form(
+                base,
+                {"PHPSESSID": secret},
+                "/homework/report/1/",
+                "交作業",
+                timeout_ms=1500,
+                artifacts_dir=tmp_path / "artifacts",
+            ):
+                pass
+    finally:
+        server.shutdown()
+
+    notes = " ".join(raised.value.__notes__)
+    screenshot = tmp_path / "artifacts" / "report_form_failure.png"
+    trace = tmp_path / "artifacts" / "report_form_trace.zip"
+    assert str(screenshot) in notes
+    assert str(trace) in notes
+    assert screenshot.stat().st_size > 0
+    with zipfile.ZipFile(trace) as archive:
+        for name in archive.namelist():
+            assert secret.encode() not in archive.read(name), name
+    assert secret not in str(raised.value) + notes

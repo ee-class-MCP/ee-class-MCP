@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from playwright.async_api import Dialog, Frame, Page, async_playwright
+from playwright.async_api import BrowserContext, Dialog, Frame, Page, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
 from eeclass_mcp.client.protocol import EeClassClientError, SessionExpiredError
@@ -21,7 +21,10 @@ from eeclass_mcp.client.report_form import FormAttachment, FormSnapshot
 
 _FORM = "#media-edit-form"
 _FILE_LIST = "#media-edit-form_collapse_filelist li"
-_FILE_INPUT = "#media-edit-form_content_uploadModal-area input[type='file']"
+_UPLOAD_MODAL = "#media-edit-form_content_uploadModal"
+_UPLOAD_BUTTON = re.compile(r"^\s*上傳檔案\s*$")
+_UPLOAD_BASE_MS = 60_000
+_UPLOAD_BYTES_PER_MS = 1_000  # assume at least 1 MB/s
 _REPORT_URL = re.compile(r"/homework/report/([0-9]+)/?(?:[?#]|$)")
 _POLL_SECONDS = 0.1
 
@@ -39,7 +42,9 @@ _WRITE_CONTENT = """(html) => {
 class BrowserReportForm:
     """``ReportForm`` backed by the form iframe of a Playwright page."""
 
-    def __init__(self, page: Page, frame: Frame, timeout_ms: float, upload_timeout_ms: float):
+    def __init__(
+        self, page: Page, frame: Frame, timeout_ms: float, upload_timeout_ms: float | None
+    ):
         self._page = page
         self._frame = frame
         self._timeout_ms = timeout_ms
@@ -85,13 +90,45 @@ class BrowserReportForm:
             raise EeClassClientError("The form editor did not accept the new content")
 
     async def upload(self, paths: list[Path]) -> None:
+        """Upload like a student: open 上傳檔案, choose the files, close the dialog when done."""
         expected = len(await self._attachments()) + len(paths)
-        await self._frame.set_input_files(_FILE_INPUT, [str(path) for path in paths])
-        await self._wait_for_count(expected, self._upload_timeout_ms, "upload")
-        listed = {attachment.filename for attachment in await self._attachments()}
-        missing = [path.name for path in paths if path.name not in listed]
+        modal = self._frame.locator(_UPLOAD_MODAL)
+        await self._frame.locator("button:visible", has_text=_UPLOAD_BUTTON).first.click()
+        await modal.wait_for(state="visible", timeout=self._timeout_ms)
+        await modal.locator("input[type='file']").set_input_files([str(p) for p in paths])
+
+        timeout_ms = self._upload_timeout_ms or upload_timeout_ms(paths)
+        deadline = time.monotonic() + timeout_ms / 1000
+        close = modal.locator(".close-btn")
+        while (listed := await self._frame.locator(_FILE_LIST).count()) != expected:
+            self._raise_on_alert("upload")
+            if await close.is_visible():  # shown once the dialog has finished uploading
+                await close.click()
+            if time.monotonic() > deadline:
+                raise EeClassClientError(
+                    f"The form lists {listed} attachment(s) {timeout_ms / 1000:g} s after "
+                    f"upload, expected {expected}; {await self._upload_dialog_state()}"
+                )
+            await asyncio.sleep(_POLL_SECONDS)
+        if await modal.is_visible():
+            dismiss = close if await close.is_visible() else modal.locator("[data-dismiss='modal']")
+            await dismiss.first.click()
+
+        listed_names = {attachment.filename for attachment in await self._attachments()}
+        missing = [path.name for path in paths if path.name not in listed_names]
         if missing:
             raise EeClassClientError(f"Uploaded files are not listed in the form: {missing}")
+
+    async def _upload_dialog_state(self) -> str:
+        """What the upload dialog shows, for the error message (file names, no page tokens)."""
+        modal = self._frame.locator(_UPLOAD_MODAL)
+        pending = await modal.locator(".files-container li").all_inner_texts()
+        bar = modal.locator(".progress-bar")
+        progress = await bar.first.get_attribute("style") if await bar.count() else None
+        return (
+            f"upload dialog visible={await modal.is_visible()}, "
+            f"dialog files={[' '.join(text.split()) for text in pending]}, progress={progress!r}"
+        )
 
     async def delete(self, attachment_ids: list[str]) -> None:
         if "" in attachment_ids:
@@ -140,9 +177,12 @@ async def attach_report_form(
     button: str,
     *,
     timeout_ms: float = 30_000,
-    upload_timeout_ms: float = 600_000,
+    upload_timeout_ms: float | None = None,
 ) -> BrowserReportForm:
-    """Press ``button`` (交作業 or 編輯) on the loaded page and return the form it opens."""
+    """Press ``button`` (交作業 or 編輯) on the loaded page and return the form it opens.
+
+    ``upload_timeout_ms`` of ``None`` sizes the upload wait by the files (``upload_timeout_ms``).
+    """
     label = re.compile(rf"^\s*{re.escape(button)}\s*$")
     try:
         await page.locator("a:visible, button:visible", has_text=label).first.click(
@@ -171,19 +211,29 @@ async def open_report_form(
     *,
     headless: bool = True,
     timeout_ms: float = 30_000,
+    artifacts_dir: Path | None = None,
 ) -> AsyncIterator[BrowserReportForm]:
-    """Open ``page_path`` with the session ``cookies`` and press ``button`` to open the form."""
+    """Open ``page_path`` with the session ``cookies`` and press ``button`` to open the form.
+
+    With ``artifacts_dir``, a failure saves a screenshot and a Playwright trace there and adds
+    their paths to the error as a note. Tracing starts after the cookies are set and records no
+    network snapshots, so the cookies stay out of the trace.
+    """
     async with async_playwright() as playwright:
         try:
             browser = await playwright.chromium.launch(headless=headless)
         except PlaywrightError as error:
             raise EeClassClientError(f"Could not start Chromium: {error}") from error
+        context = None
+        page = None
         try:
             try:
                 context = await browser.new_context()
                 await context.add_cookies(
                     [{"name": n, "value": v, "url": base_url} for n, v in cookies.items()]
                 )
+                if artifacts_dir:
+                    await context.tracing.start(screenshots=True, snapshots=False)
                 page = await context.new_page()
                 await page.goto(f"{base_url}{page_path}", timeout=timeout_ms)
             except PlaywrightError as error:
@@ -197,5 +247,33 @@ async def open_report_form(
                 raise EeClassClientError(
                     f"The browser failed while filling the form: {error}"
                 ) from error
+        except Exception as error:
+            if artifacts_dir and context is not None:
+                await _save_artifacts(error, context, page, artifacts_dir)
+            raise
         finally:
             await browser.close()
+
+
+async def _save_artifacts(
+    error: Exception, context: BrowserContext, page: Page | None, directory: Path
+) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    screenshot = directory / "report_form_failure.png"
+    trace = directory / "report_form_trace.zip"
+    saved = []
+    try:
+        if page is not None:
+            await page.screenshot(path=screenshot, full_page=True)
+            saved.append(f"screenshot: {screenshot}")
+        await context.tracing.stop(path=trace)
+        saved.append(f"trace (open with `uv run playwright show-trace`): {trace}")
+    except PlaywrightError as artifact_error:
+        saved.append(f"could not save all browser artifacts: {artifact_error}")
+    error.add_note("Browser artifacts -> " + "; ".join(saved))
+
+
+def upload_timeout_ms(paths: list[Path]) -> float:
+    """How long uploading ``paths`` may take: 60 s plus 1 s per MB."""
+    total = sum(path.stat().st_size for path in paths)
+    return _UPLOAD_BASE_MS + total // _UPLOAD_BYTES_PER_MS
