@@ -20,9 +20,14 @@ from .protocol import (
     EmptySubmissionError,
     ExistingAttachmentPolicy,
     NotGroupLeaderError,
+    OperationAvailability,
+    OperationCheck,
+    ReportState,
+    ReportStateResult,
     SessionExpiredError,
     SubmissionAttachment,
 )
+from .report_state import detect_report_state
 
 __all__ = [
     "AssignmentAlreadySubmittedError",
@@ -42,8 +47,13 @@ __all__ = [
     "HttpxEeClassClient",
     "MAX_ATTACHMENT_SIZE_BYTES",
     "NotGroupLeaderError",
+    "OperationAvailability",
+    "OperationCheck",
     "PlaywrightAuthProvider",
+    "ReportState",
+    "ReportStateResult",
     "SessionExpiredError",
     "SubmissionAttachment",
+    "detect_report_state",
     "routes",
 ]

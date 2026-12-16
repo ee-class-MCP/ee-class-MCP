@@ -3,7 +3,8 @@
 Both teams develop against these Protocols and exceptions so work can proceed in parallel.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Final, Protocol, runtime_checkable
@@ -198,6 +199,73 @@ class EmptySubmissionError(EeClassClientError):
       with a browser alert), or ``submit_assignment`` is called without arguments when no
       existing draft is present.
     """
+
+
+class ReportState(StrEnum):
+    """Submission state shown by an assignment page or a report page."""
+
+    NOT_SUBMITTED = "not_submitted"
+    """No report exists yet and the assignment accepts one."""
+    DRAFT = "draft"
+    """A draft that was never submitted, so it can still be deleted."""
+    WITHDRAWN_DRAFT = "withdrawn_draft"
+    """A draft left by withdrawing a submission; ee-class no longer offers deletion."""
+    DRAFT_UNCONFIRMED = "draft_unconfirmed"
+    """Assignment page only: a draft; only the report page shows whether it can be deleted."""
+    SUBMITTED_UNCONFIRMED = "submitted_unconfirmed"
+    """Assignment page only: submitted; only the report page shows whether it can be withdrawn."""
+    SUBMITTED_NOT_WITHDRAWABLE = "submitted_not_withdrawable"
+    """Submitted, but the withdraw button is disabled (e.g. already graded)."""
+    LOCKED = "locked"
+    """A report exists but can only be viewed (past deadline, or handled by a group member)."""
+    NOT_GROUP_LEADER = "not_group_leader"
+    """Group assignment that only the group leader can submit."""
+    EXPIRED = "expired"
+    """Never submitted, past the deadline, and late submission is not allowed."""
+    UNKNOWN = "unknown"
+    """Not an assignment or report page, or its notices and buttons do not fit a known state."""
+
+
+class OperationAvailability(StrEnum):
+    """Whether an assignment operation can be performed in the detected state."""
+
+    AVAILABLE = "available"
+    UNAVAILABLE = "unavailable"
+    NEEDS_REPORT_PAGE = "needs_report_page"
+    """The assignment page cannot tell; detect again from the report page HTML."""
+
+
+@dataclass(frozen=True)
+class OperationCheck:
+    """Availability of one assignment operation on the inspected page."""
+
+    availability: OperationAvailability
+    error: type[EeClassClientError] | None = None
+    """Error to raise when unavailable.
+
+    ``None`` when the operation is not known to be unavailable, and for saving or submitting in
+    ``SUBMITTED_UNCONFIRMED``, where the kind of error also depends on the report page.
+    """
+    button: str | None = None
+    """Label of the button to press next on the inspected page.
+
+    ``檢視 / 修改我的作業`` only leads to the report page. On a draft report page, saving (also
+    when new content is to be submitted) goes through ``編輯``, while ``繳交`` submits the saved
+    draft as it is.
+    """
+
+
+@dataclass(frozen=True)
+class ReportStateResult:
+    """Submission state of an assignment and what can be done from it."""
+
+    state: ReportState
+    operations: Mapping[AssignmentSubmissionAction, OperationCheck]
+    """One entry for every ``AssignmentSubmissionAction``."""
+    report_id: str | None = None
+    """Identifier from ``/homework/report/{report_id}/``; ``None`` when there is none."""
+    reason: str | None = None
+    """Why the state could not be determined; set only for ``ReportState.UNKNOWN``."""
 
 
 @runtime_checkable
