@@ -6,12 +6,23 @@ Maintained by the Headless Browser team.
 import asyncio
 import logging
 import re
+from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 
-from eeclass_mcp.client.protocol import AuthProvider, EeClassClientError, SessionExpiredError
+from eeclass_mcp.client.browser_form import open_report_form
+from eeclass_mcp.client.protocol import (
+    AssignmentSubmissionResult,
+    AuthProvider,
+    EeClassClientError,
+    ExistingAttachmentPolicy,
+    SessionExpiredError,
+)
+from eeclass_mcp.client.report_form import ReportForm
+from eeclass_mcp.client.save_draft import save_draft
 from eeclass_mcp.config import Settings
 from eeclass_mcp.models.download import DownloadedFile
 
@@ -200,6 +211,40 @@ class HttpxEeClassClient:
                 )
 
         raise SessionExpiredError(f"Failed to download {target} after re-authentication.")
+
+    async def save_assignment_draft(
+        self,
+        assignment_id: str,
+        *,
+        title: str | None = None,
+        content: str | None = None,
+        file_paths: Sequence[Path | str] | None = None,
+        existing_attachment_policy: ExistingAttachmentPolicy | None = None,
+    ) -> AssignmentSubmissionResult:
+        """Save or update one assignment draft without submitting it (see ``EeClassClient``)."""
+        return await save_draft(
+            self.get_html,
+            self._open_report_form,
+            assignment_id,
+            title=title,
+            content=content,
+            file_paths=file_paths,
+            existing_attachment_policy=existing_attachment_policy,
+        )
+
+    def _open_report_form(
+        self, page_path: str, button: str
+    ) -> AbstractAsyncContextManager[ReportForm]:
+        # Called after get_html, so the jar already holds the current session cookies.
+        cookies = {cookie.name: cookie.value for cookie in self._client.cookies.jar}
+        return open_report_form(
+            self._base_url,
+            cookies,
+            page_path,
+            button,
+            headless=self._settings.headless,
+            timeout_ms=self._settings.request_timeout * 1000,
+        )
 
     async def close(self) -> None:
         """Close the underlying httpx.AsyncClient if owned by this instance."""
