@@ -2,7 +2,8 @@
 
 Deselected by default; the user runs it (Q20):
 ``uv run --with keyring pytest -s -m integration tests/test_draft_contents_integration.py``
-Login uses ``tests/integration_login.py`` (temporary, 開 PR 前刪除（Q20）).
+Login is not in the repo: provide ``tests/integration_login.py`` with
+``KeyringLoginProvider(base_url)`` implementing ``AuthProvider``; without it the test is skipped.
 
 CON-001: only assignment 75167 (編譯器 Final Project), never submits, withdraws or deletes.
 The steps and their guards are in ``tests/live_submission.py``; it ends on a draft with the
@@ -16,7 +17,6 @@ import pytest
 
 from eeclass_mcp.client.http_client import HttpxEeClassClient
 from eeclass_mcp.config import Settings
-from integration_login import KeyringLoginProvider
 from live_submission import run_contents_scenario
 
 pytestmark = pytest.mark.integration
@@ -25,8 +25,12 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 async def client(tmp_path: Path) -> AsyncIterator[HttpxEeClassClient]:
     pytest.importorskip("keyring", reason="run with: uv run --with keyring pytest -m integration")
+    login = pytest.importorskip(
+        "integration_login",
+        reason="provide tests/integration_login.py (KeyringLoginProvider), not kept in the repo",
+    )
     settings = Settings()
-    client = HttpxEeClassClient(settings, KeyringLoginProvider(settings.base_url))
+    client = HttpxEeClassClient(settings, login.KeyringLoginProvider(settings.base_url))
     # On failure the error note names the screenshot and trace saved here (no cookies inside).
     client.browser_artifacts_dir = tmp_path / "browser"
     yield client

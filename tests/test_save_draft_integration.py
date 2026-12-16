@@ -2,7 +2,8 @@
 
 Deselected by default. The user runs it (Q20):
 ``uv run --with keyring pytest -m integration tests/test_save_draft_integration.py``
-Login uses ``tests/integration_login.py`` (temporary, 開 PR 前刪除（Q20）).
+Login is not in the repo: provide ``tests/integration_login.py`` with
+``KeyringLoginProvider(base_url)`` implementing ``AuthProvider``; without it the test is skipped.
 
 CON-006: touches only assignment 75167 (編譯器 Final Project), uploads one small text file with
 keep_and_add, never deletes or replaces existing attachments and never submits. The user deletes
@@ -20,7 +21,6 @@ from eeclass_mcp.client.report_form import read_report_contents, report_path
 from eeclass_mcp.client.report_state import detect_report_state
 from eeclass_mcp.config import Settings
 from eeclass_mcp.models.assignment import AssignmentStatus
-from integration_login import KeyringLoginProvider
 
 pytestmark = pytest.mark.integration
 
@@ -32,8 +32,12 @@ async def test_fr014_keep_and_add_uploads_test_file_to_final_project_draft(
     tmp_path: Path,
 ) -> None:
     pytest.importorskip("keyring", reason="run with: uv run --with keyring pytest -m integration")
+    login = pytest.importorskip(
+        "integration_login",
+        reason="provide tests/integration_login.py (KeyringLoginProvider), not kept in the repo",
+    )
     settings = Settings()
-    client = HttpxEeClassClient(settings, KeyringLoginProvider(settings.base_url))
+    client = HttpxEeClassClient(settings, login.KeyringLoginProvider(settings.base_url))
     # On failure the error note names the screenshot and trace saved here (no cookies inside).
     client.browser_artifacts_dir = tmp_path / "browser"
     try:
