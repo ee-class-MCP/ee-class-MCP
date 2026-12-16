@@ -1227,8 +1227,18 @@ class FakeContentsClient(FakeLiveClient):
         self.saves: list[dict[str, object]] = []
         self.fail_on_save: dict[int, BaseException] = {}
         self.garble_on_save: int | None = None
+        self.residue_on_save: int | None = None
+        self.title_ignored_on_save: int | None = None
+        self.on_failure: Callable[[], None] | None = None
+        """Runs when a save fails, to change what the restore then reads."""
+        self.page_override: str | None = None
+        self.read_error: Exception | None = None
 
     async def get_html(self, path: str) -> str:
+        if self.read_error:
+            raise self.read_error
+        if self.page_override is not None:
+            return self.page_override
         page = await super().get_html(path)
         if path != REPORT:
             return page
@@ -1246,8 +1256,10 @@ class FakeContentsClient(FakeLiveClient):
         self.saves.append(kwargs)
         self._do("save", assignment_id, self.state)  # saving keeps a draft a draft
         if error := self.fail_on_save.get(len(self.saves)):
+            if self.on_failure:
+                self.on_failure()
             raise error
-        if kwargs.get("title"):
+        if kwargs.get("title") and len(self.saves) != self.title_ignored_on_save:
             self.title = str(kwargs["title"])
         if kwargs.get("content") is not None:
             self.content = text_to_content_html(str(kwargs["content"]))
@@ -1256,6 +1268,8 @@ class FakeContentsClient(FakeLiveClient):
             self.files = [path.name for path in paths]
         if len(self.saves) == self.garble_on_save:
             self.content = "<div>garbled</div>"
+        if len(self.saves) == self.residue_on_save:
+            self.content = "<p></p>"  # no text, but the content is not blank
         contents = read_report_contents(await self.get_html(REPORT))
         return AssignmentSubmissionResult(
             assignment_id=assignment_id,
@@ -1431,3 +1445,93 @@ async def test_live_contents_interrupted_by_the_user_is_restored_too(tmp_path: P
     with pytest.raises(asyncio.CancelledError):
         await run_contents_scenario(client, BASE, tmp_path)
     assert client.saves[-1] == {"title": OWN_TITLE, "content": ""}
+
+
+def _after_restore_failed(printed: str) -> str:
+    assert "沒有復原成功" in printed
+    return printed[printed.index("沒有復原成功") :]
+
+
+async def test_live_contents_empty_tags_left_after_clearing_fail_and_are_cleared(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = FakeContentsClient()
+    client.residue_on_save = 3
+    with pytest.raises(AssertionError):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert len(client.saves) == 4
+    assert client.saves[-1] == {"content": ""}
+    assert client.content == ""
+    assert "沒有復原成功" not in capsys.readouterr().out
+
+
+def _login_page(client: FakeContentsClient) -> None:
+    client.page_override = "<html><body><form action='/index/login'><input name='account'></form>"
+
+
+def _unknown_page(client: FakeContentsClient) -> None:
+    client.page_override = "<html><body>temporary error page</body></html>"
+
+
+def _read_fails(client: FakeContentsClient) -> None:
+    client.read_error = SessionExpiredError("login page")
+
+
+def _becomes(state: ReportState) -> Callable[[FakeContentsClient], None]:
+    def change(client: FakeContentsClient) -> None:
+        client.state = state
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "what_happens",
+    [
+        _unknown_page,
+        _login_page,
+        _read_fails,
+        _becomes(ReportState.SUBMITTED_WITHDRAWABLE),
+        _becomes(ReportState.NOT_SUBMITTED),
+        _becomes(ReportState.UNKNOWN),
+    ],
+    ids=["unknown-page", "login-page", "read-raises", "submitted", "not-submitted", "unknown"],
+)
+async def test_live_contents_restore_writes_nothing_unless_it_reads_the_draft(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    what_happens: Callable[[FakeContentsClient], None],
+) -> None:
+    client = FakeContentsClient()
+    client.fail_on_save = {2: EeClassClientError("save refused")}
+    client.on_failure = lambda: what_happens(client)
+    with pytest.raises(EeClassClientError, match="save refused"):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert len(client.saves) == 2  # step 1 and the failed step 2; the restore wrote nothing
+    assert f"原標題：{OWN_TITLE}" in _after_restore_failed(capsys.readouterr().out)
+
+
+async def test_live_contents_restore_write_failing_names_the_original_title(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = FakeContentsClient()
+    client.fail_on_save = {
+        2: EeClassClientError("save refused"),
+        3: EeClassClientError("restore refused"),
+    }
+    with pytest.raises(EeClassClientError, match="save refused"):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert len(client.saves) == 3
+    assert f"原標題：{OWN_TITLE}" in _after_restore_failed(capsys.readouterr().out)
+
+
+async def test_live_contents_restore_that_leaves_the_test_title_is_not_a_success(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = FakeContentsClient()
+    client.fail_on_save = {2: EeClassClientError("save refused")}
+    client.title_ignored_on_save = 3
+    with pytest.raises(EeClassClientError, match="save refused"):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert client.saves[-1] == {"title": OWN_TITLE, "content": ""}
+    assert client.title == CONTENTS_TEST_TITLE
+    assert f"原標題：{OWN_TITLE}" in _after_restore_failed(capsys.readouterr().out)

@@ -179,6 +179,8 @@ async def run_contents_scenario(client: EeClassClient, base_url: str, directory:
             (live.state, result.title, result.content, [a.filename for a in result.attachments]),
         ):
             assert seen == (start.state, title, text, files)
+        if text == "":  # text alone misses tags left without text, such as an empty <p>
+            assert live.contents.content_html == ""
 
     try:
         result = await client.save_assignment_draft(
@@ -198,33 +200,56 @@ async def run_contents_scenario(client: EeClassClient, base_url: str, directory:
         await check(result, original, "", [test_file.name])
         print(f"最後狀態：{start.state}，標題：{original}，附件：{[test_file.name]}")
     except BaseException:  # also Ctrl+C: test text must not stay on the user's assignment
-        await _restore_once(client, original)
+        await _restore_once(client, start.state, original)
         await _print_last_contents(client, base_url)
         raise
 
 
-async def _restore_once(client: EeClassClient, original: str) -> None:
-    """CON-003: put back a test title and clear the content; never touch the attachments."""
+def _not_restorable(live: LiveReport, state: ReportState) -> str | None:
+    """Why the page cannot be judged or written safely; ``None`` when it is the draft."""
+    if live.state is not state:
+        return f"狀態是 {live.state}，不是 {state}"
+    if live.contents.title is None or live.contents.content_html is None:
+        return "讀不到標題或內容"
+    return None
+
+
+async def _restore_once(client: EeClassClient, state: ReportState, original: str) -> None:
+    """CON-003: put back a test title and clear the content; never touch the attachments.
+
+    Writes only to the draft it can read, and says so plainly when the page is not restored.
+    """
     try:
         live = await read_live(client)
-        changes: dict[str, str] = {}
-        if (live.contents.title or "").startswith(TEST_FILE_PREFIX):
-            changes["title"] = original
-        if live.contents.content_html != "":
-            changes["content"] = ""
-        if changes:
+        problem = _not_restorable(live, state)
+        if problem is None:
+            changes: dict[str, str] = {}
+            if live.contents.title.startswith(TEST_FILE_PREFIX):
+                changes["title"] = original
+            if live.contents.content_html != "":
+                changes["content"] = ""
+            if not changes:
+                return
             print(f"測試失敗，嘗試復原一次：{sorted(changes)}")
             await client.save_assignment_draft(ASSIGNMENT_ID, **changes)
+            live = await read_live(client)
+            problem = _not_restorable(live, state)
+            if problem is None and live.contents.title.startswith(TEST_FILE_PREFIX):
+                problem = "寫入後標題仍是測試標記開頭"
+            if problem is None and live.contents.content_html != "":
+                problem = "寫入後內容不是空白"
     except Exception as error:
-        print(f"沒有復原成功：{error}")
+        problem = f"{type(error).__name__}: {error}"
+    if problem:
+        print(f"沒有復原成功：{problem}；原標題：{original}，請手動改回標題並清空內容")
 
 
 async def _print_last_contents(client: EeClassClient, base_url: str) -> None:
     try:
         live = await read_live(client)
+        content = {None: "讀不到", "": "空白"}.get(live.contents.content_html, "不是空白")
         print(
-            f"最後狀態：{live.state}，標題：{live.contents.title}，"
-            f"內容{'空白' if live.contents.content_html == '' else '不是空白'}，"
+            f"最後狀態：{live.state}，標題：{live.contents.title}，內容{content}，"
             f"附件：{live.filenames}"
         )
     except Exception as error:
