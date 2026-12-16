@@ -42,11 +42,22 @@ from eeclass_mcp.client.protocol import (
     SubmissionAttachment,
 )
 from eeclass_mcp.client.report_actions import delete_draft, submit, withdraw
-from eeclass_mcp.client.report_form import FormAttachment, PressOutcome, read_report_contents
+from eeclass_mcp.client.report_form import (
+    FormAttachment,
+    PressOutcome,
+    read_report_contents,
+    text_to_content_html,
+)
 from eeclass_mcp.client.save_draft import save_draft
 from eeclass_mcp.config import Settings
 from eeclass_mcp.models.assignment import AssignmentStatus
-from live_submission import run_delete_scenario, run_submit_scenario
+from live_submission import (
+    CONTENTS_TEST_TEXT,
+    CONTENTS_TEST_TITLE,
+    run_contents_scenario,
+    run_delete_scenario,
+    run_submit_scenario,
+)
 from test_save_draft import (
     BASE,
     CountingAuth,
@@ -1194,3 +1205,229 @@ async def test_live_submit_interrupted_by_the_user_is_withdrawn_too(tmp_path: Pa
     with pytest.raises(asyncio.CancelledError):
         await run_submit_scenario(client, BASE, tmp_path)
     assert client.state is ReportState.WITHDRAWN_DRAFT
+
+
+# --- Guards of the live contents test (spec 010 FR-001 / FR-002, CON-002 / CON-003) ---
+
+OWN_TITLE = "使用者01_Final Project"
+
+
+class FakeContentsClient(FakeLiveClient):
+    """Also keeps title and content; ``fail_on_save`` / ``garble_on_save`` count the saves."""
+
+    def __init__(
+        self,
+        state: ReportState = ReportState.WITHDRAWN_DRAFT,
+        files: list[str] | None = None,
+        content: str = "",
+        title: str | None = OWN_TITLE,
+    ) -> None:
+        super().__init__(state, [TEST_FILE] if files is None else files, content)
+        self.title = title
+        self.saves: list[dict[str, object]] = []
+        self.fail_on_save: dict[int, BaseException] = {}
+        self.garble_on_save: int | None = None
+
+    async def get_html(self, path: str) -> str:
+        page = await super().get_html(path)
+        if path != REPORT:
+            return page
+        soup = BeautifulSoup(page, "lxml")
+        header = soup.select_one(".app-homework_report-xbox_title .fs-page-header .title")
+        if self.title is None:
+            header.decompose()
+        else:
+            header.string = self.title
+        return str(soup)
+
+    async def save_assignment_draft(
+        self, assignment_id: str, **kwargs: object
+    ) -> AssignmentSubmissionResult:
+        self.saves.append(kwargs)
+        self._do("save", assignment_id, self.state)  # saving keeps a draft a draft
+        if error := self.fail_on_save.get(len(self.saves)):
+            raise error
+        if kwargs.get("title"):
+            self.title = str(kwargs["title"])
+        if kwargs.get("content") is not None:
+            self.content = text_to_content_html(str(kwargs["content"]))
+        if paths := kwargs.get("file_paths"):
+            assert kwargs["existing_attachment_policy"] is ExistingAttachmentPolicy.REPLACE_ALL
+            self.files = [path.name for path in paths]
+        if len(self.saves) == self.garble_on_save:
+            self.content = "<div>garbled</div>"
+        contents = read_report_contents(await self.get_html(REPORT))
+        return AssignmentSubmissionResult(
+            assignment_id=assignment_id,
+            action=AssignmentSubmissionAction.SAVE_DRAFT,
+            status=AssignmentStatus.DRAFTED,
+            report_id="1898030",
+            title=contents.title,
+            content=contents.content,
+            attachments=contents.attachments,
+        )
+
+
+def _contents_now(client: FakeContentsClient) -> tuple[str | None, str, list[str]]:
+    return client.title, client.content, client.files
+
+
+@pytest.mark.parametrize("state", [ReportState.WITHDRAWN_DRAFT, ReportState.DRAFT])
+async def test_live_contents_writes_replaces_and_clears_then_keeps_the_title(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], state: ReportState
+) -> None:
+    client = FakeContentsClient(state, [TEST_FILE, "eeclass_mcp_test_2.txt"])
+    await run_contents_scenario(client, BASE, tmp_path)
+
+    first, second, third = client.saves
+    assert first == {"title": CONTENTS_TEST_TITLE, "content": CONTENTS_TEST_TEXT}
+    assert list(second) == ["file_paths", "existing_attachment_policy"]
+    assert second["existing_attachment_policy"] is ExistingAttachmentPolicy.REPLACE_ALL
+    assert third == {"title": OWN_TITLE, "content": ""}
+    title, content, files = _contents_now(client)
+    assert (title, content) == (OWN_TITLE, "")
+    assert len(files) == 1
+    assert files[0].startswith("eeclass_mcp_test_")
+    assert files[0] not in (TEST_FILE, "eeclass_mcp_test_2.txt")
+    assert client.calls == ["save", "save", "save"]
+    assert client.state is state
+    printed = capsys.readouterr().out
+    assert OWN_TITLE in printed
+    assert files[0] in printed
+
+
+def test_live_contents_sample_text_has_what_fr001_asks_for() -> None:
+    for piece in ("\n\n", "  ", "<b>", "<", ">", "&", "&amp;", '"'):
+        assert piece in CONTENTS_TEST_TEXT
+    assert CONTENTS_TEST_TITLE.startswith("eeclass_mcp_test_")
+    assert CONTENTS_TEST_TEXT.startswith("eeclass_mcp_test_")
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        ReportState.NOT_SUBMITTED,
+        ReportState.SUBMITTED_WITHDRAWABLE,
+        ReportState.SUBMITTED_NOT_WITHDRAWABLE,
+        ReportState.LOCKED,
+        ReportState.UNKNOWN,
+    ],
+)
+async def test_live_contents_stops_in_any_other_starting_state(
+    tmp_path: Path, state: ReportState
+) -> None:
+    client = FakeContentsClient(state)
+    with pytest.raises(pytest.fail.Exception, match=state.value):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert client.calls == []
+
+
+@pytest.mark.parametrize(
+    ("files", "content", "title", "reason"),
+    [
+        ([], "", OWN_TITLE, "附件"),
+        (["final_project.zip"], "", OWN_TITLE, "final_project.zip"),
+        ([TEST_FILE, "final_project.zip"], "", OWN_TITLE, "final_project.zip"),
+        (["my_eeclass_mcp_test_1.txt"], "", OWN_TITLE, "my_eeclass_mcp_test_1.txt"),
+        ([TEST_FILE], "<div>我的說明</div>", OWN_TITLE, "內容不是空白"),
+        ([TEST_FILE], "<img src='/x.png'>", OWN_TITLE, "內容不是空白"),
+        ([TEST_FILE], "", None, "讀不到標題"),
+        ([TEST_FILE], "", "eeclass_mcp_test_標題", "標題"),
+    ],
+    ids=[
+        "no-attachment",
+        "own-file",
+        "own-file-among-test-files",
+        "prefix-not-at-start",
+        "own-text",
+        "own-image",
+        "no-title",
+        "title-left-by-a-failed-run",
+    ],
+)
+async def test_live_contents_never_writes_over_the_users_own_work(
+    tmp_path: Path, files: list[str], content: str, title: str | None, reason: str
+) -> None:
+    client = FakeContentsClient(ReportState.WITHDRAWN_DRAFT, files, content, title)
+    with pytest.raises(pytest.fail.Exception, match=reason) as failure:
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert "75167" in str(failure.value)
+    assert client.calls == []
+
+
+async def test_live_contents_prints_the_original_title_before_the_first_write(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = FakeContentsClient()
+    client.fail_on_save = {
+        1: EeClassClientError("save refused"),
+        2: EeClassClientError("save refused"),
+    }
+    with pytest.raises(EeClassClientError, match="save refused"):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert f"原標題：{OWN_TITLE}" in capsys.readouterr().out
+
+
+async def test_live_contents_failing_after_the_first_write_restores_title_and_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = FakeContentsClient()
+    client.fail_on_save = {2: EeClassClientError("save refused")}
+    with pytest.raises(EeClassClientError, match="save refused"):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert client.saves[-1] == {"title": OWN_TITLE, "content": ""}
+    assert len(client.saves) == 3
+    assert _contents_now(client) == (OWN_TITLE, "", [TEST_FILE])
+    printed = capsys.readouterr().out
+    assert f"{BASE}/course/homework/75167" in printed
+    assert "withdrawn_draft" in printed
+
+
+async def test_live_contents_page_not_matching_stops_and_clears_only_the_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The title is already back to the original, so only the content is cleared; files stay.
+    client = FakeContentsClient()
+    client.garble_on_save = 3
+    with pytest.raises(AssertionError):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert len(client.saves) == 4
+    assert client.saves[-1] == {"content": ""}
+    title, content, files = _contents_now(client)
+    assert (title, content) == (OWN_TITLE, "")
+    assert len(files) == 1
+    assert f"{BASE}/course/homework/75167" in capsys.readouterr().out
+
+
+async def test_live_contents_first_step_not_matching_does_not_go_on(tmp_path: Path) -> None:
+    client = FakeContentsClient()
+    client.garble_on_save = 1
+    with pytest.raises(AssertionError):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert len(client.saves) == 2  # step 1 and the restore; no new file was uploaded
+    assert "file_paths" not in client.saves[-1]
+    assert _contents_now(client) == (OWN_TITLE, "", [TEST_FILE])
+
+
+async def test_live_contents_restore_failing_still_fails_and_prints_the_address(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = FakeContentsClient()
+    client.fail_on_save = {
+        2: EeClassClientError("save refused"),
+        3: EeClassClientError("save refused"),
+    }
+    with pytest.raises(EeClassClientError, match="save refused"):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert len(client.saves) == 3
+    printed = capsys.readouterr().out
+    assert "沒有復原成功" in printed
+    assert f"{BASE}/course/homework/75167" in printed
+
+
+async def test_live_contents_interrupted_by_the_user_is_restored_too(tmp_path: Path) -> None:
+    client = FakeContentsClient()
+    client.fail_on_save = {2: asyncio.CancelledError()}
+    with pytest.raises(asyncio.CancelledError):
+        await run_contents_scenario(client, BASE, tmp_path)
+    assert client.saves[-1] == {"title": OWN_TITLE, "content": ""}

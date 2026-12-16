@@ -1,4 +1,4 @@
-"""What the live tests do to assignment 75167 (spec 009 FR-014 / FR-015).
+"""What the live tests do to assignment 75167 (spec 009 FR-014 / FR-015, spec 010 FR-001).
 
 Kept apart from the live tests so that ``test_submit_withdraw_delete.py`` can check the guards
 offline with a fake client. Printing is fine here: nothing in ``tests/`` runs inside the server.
@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from eeclass_mcp.client.protocol import (
+    AssignmentSubmissionResult,
     DraftNotDeletableError,
     EeClassClient,
     ExistingAttachmentPolicy,
@@ -57,14 +58,14 @@ def _new_test_file(directory: Path) -> Path:
     return path
 
 
-def _check_only_test_files(live: LiveReport) -> None:
+def _check_only_test_files(live: LiveReport, refusal: str = "不刪除") -> None:
     """Q22: deleting cannot be undone, so anything that is not ours stops the test."""
     names = live.filenames
     ours = bool(names) and all(name.startswith(TEST_FILE_PREFIX) for name in names)
     if not ours or live.contents.content_html != "":
         pytest.fail(
             f"作業 {ASSIGNMENT_ID} 的暫存不只有測試檔（附件 {names}，"
-            f"內容{'空白' if live.contents.content_html == '' else '不是空白'}），不刪除"
+            f"內容{'空白' if live.contents.content_html == '' else '不是空白'}），{refusal}"
         )
 
 
@@ -146,6 +147,89 @@ async def run_submit_scenario(client: EeClassClient, base_url: str, directory: P
         await _withdraw_once_if_submitted(client)
         await _print_last_state(client, base_url)
         raise
+
+
+CONTENTS_TEST_TITLE = f"{TEST_FILE_PREFIX}標題"
+CONTENTS_TEST_TEXT = (
+    f"{TEST_FILE_PREFIX}內容\n"
+    "第二行  中間兩個空白\n"
+    "\n"
+    "<b>不是粗體</b> 1 < 2 > 0 & &amp; \"雙引號\" '單引號'"
+)
+
+
+async def run_contents_scenario(client: EeClassClient, base_url: str, directory: Path) -> None:
+    """Spec 010 FR-001: write title and text, replace the files, clear the text (never submits)."""
+    start = await read_live(client)
+    if start.state not in (ReportState.DRAFT, ReportState.WITHDRAWN_DRAFT):
+        pytest.fail(f"作業 {ASSIGNMENT_ID} 起始狀態是 {start.state}，不寫入")
+    _check_only_test_files(start, "不寫入")
+    original = start.contents.title
+    if not original or original.startswith(TEST_FILE_PREFIX):
+        pytest.fail(
+            f"作業 {ASSIGNMENT_ID} 讀不到標題或標題是測試標記開頭（{original!r}），"
+            "上次可能沒復原、原標題已無從得知；不寫入"
+        )
+    print(f"原標題：{original}")
+
+    async def check(result: AssignmentSubmissionResult, title: str, text: str, files: list[str]):
+        live = await read_live(client)
+        for seen in (
+            (live.state, live.contents.title, live.contents.content, live.filenames),
+            (live.state, result.title, result.content, [a.filename for a in result.attachments]),
+        ):
+            assert seen == (start.state, title, text, files)
+
+    try:
+        result = await client.save_assignment_draft(
+            ASSIGNMENT_ID, title=CONTENTS_TEST_TITLE, content=CONTENTS_TEST_TEXT
+        )
+        await check(result, CONTENTS_TEST_TITLE, CONTENTS_TEST_TEXT, start.filenames)
+
+        test_file = _new_test_file(directory)
+        result = await client.save_assignment_draft(
+            ASSIGNMENT_ID,
+            file_paths=[test_file],
+            existing_attachment_policy=ExistingAttachmentPolicy.REPLACE_ALL,
+        )
+        await check(result, CONTENTS_TEST_TITLE, CONTENTS_TEST_TEXT, [test_file.name])
+
+        result = await client.save_assignment_draft(ASSIGNMENT_ID, title=original, content="")
+        await check(result, original, "", [test_file.name])
+        print(f"最後狀態：{start.state}，標題：{original}，附件：{[test_file.name]}")
+    except BaseException:  # also Ctrl+C: test text must not stay on the user's assignment
+        await _restore_once(client, original)
+        await _print_last_contents(client, base_url)
+        raise
+
+
+async def _restore_once(client: EeClassClient, original: str) -> None:
+    """CON-003: put back a test title and clear the content; never touch the attachments."""
+    try:
+        live = await read_live(client)
+        changes: dict[str, str] = {}
+        if (live.contents.title or "").startswith(TEST_FILE_PREFIX):
+            changes["title"] = original
+        if live.contents.content_html != "":
+            changes["content"] = ""
+        if changes:
+            print(f"測試失敗，嘗試復原一次：{sorted(changes)}")
+            await client.save_assignment_draft(ASSIGNMENT_ID, **changes)
+    except Exception as error:
+        print(f"沒有復原成功：{error}")
+
+
+async def _print_last_contents(client: EeClassClient, base_url: str) -> None:
+    try:
+        live = await read_live(client)
+        print(
+            f"最後狀態：{live.state}，標題：{live.contents.title}，"
+            f"內容{'空白' if live.contents.content_html == '' else '不是空白'}，"
+            f"附件：{live.filenames}"
+        )
+    except Exception as error:
+        print(f"讀不到最後狀態：{error}")
+    print(f"請打開 {base_url.rstrip('/')}/course/homework/{ASSIGNMENT_ID} 確認標題與內容")
 
 
 async def _withdraw_once_if_submitted(client: EeClassClient) -> None:

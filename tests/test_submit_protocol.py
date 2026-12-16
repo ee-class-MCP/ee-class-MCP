@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 import eeclass_mcp.client as client_pkg
 import eeclass_mcp.client.protocol as protocol_mod
+from eeclass_mcp.client.http_client import HttpxEeClassClient
 from eeclass_mcp.client.protocol import (
     MAX_ATTACHMENT_SIZE_BYTES,
     AssignmentAlreadySubmittedError,
@@ -33,6 +34,7 @@ from eeclass_mcp.client.protocol import (
     SessionExpiredError,
     SubmissionAttachment,
 )
+from eeclass_mcp.config import Settings
 from eeclass_mcp.models.assignment import AssignmentStatus
 from eeclass_mcp.models.auth import AuthStatus
 from eeclass_mcp.models.download import DownloadedFile
@@ -591,3 +593,67 @@ class TestBackwardCompatibilityAndConstraints:
                 assert not node.module.startswith("eeclass_mcp.parsers")
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 assert node.func.id != "print"
+
+
+# --- spec 010 FR-003: the real client class against the whole interface (Q21, Q27) ---
+
+
+LOGIN_METHODS_OF_PR44 = {"login", "logout", "get_auth_status"}  # branch feat/32-client-auth
+
+
+def http_client_matches_protocol(client_class: type) -> bool:
+    """True when nothing is missing, False when only the PR #44 methods are; fails otherwise."""
+    missing = {
+        name
+        for name in EeClassClient.__protocol_attrs__
+        if not callable(getattr(client_class, name, None))
+    }
+    if missing == LOGIN_METHODS_OF_PR44:
+        return False
+    if missing:
+        pytest.fail(
+            f"{client_class.__name__} lacks {sorted(missing)} of EeClassClient; only "
+            f"{sorted(LOGIN_METHODS_OF_PR44)} may be missing, and only until PR #44 is merged"
+        )
+    client = client_class(Settings(), MagicMock(), http_client=MagicMock())
+    if not isinstance(client, EeClassClient):
+        pytest.fail(f"{client_class.__name__} has every method but is not an EeClassClient")
+    return True
+
+
+async def _stub_method(self: object, *args: object, **kwargs: object) -> None:
+    """Stands in for a method PR #44 adds; only its presence matters here."""
+
+
+def _client_class_lacking(missing: set[str]) -> type:
+    """``HttpxEeClassClient`` with the PR #44 methods added, then ``missing`` taken away."""
+    attrs: dict[str, object] = dict.fromkeys(LOGIN_METHODS_OF_PR44, _stub_method)
+    attrs.update(dict.fromkeys(missing))  # None is not a method, so the name counts as missing
+    return type("HttpxClientVariant", (HttpxEeClassClient,), attrs)
+
+
+@pytest.mark.parametrize("pr44_merged", [False, True], ids=["before-pr44", "after-pr44"])
+def test_fr003_http_client_matches_protocol_judges_both_sides_of_pr44(pr44_merged: bool) -> None:
+    client_class = _client_class_lacking(set() if pr44_merged else LOGIN_METHODS_OF_PR44)
+    assert http_client_matches_protocol(client_class) == pr44_merged
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        {"login"},
+        {"logout", "get_auth_status"},
+        {"login", "logout", "get_auth_status", "get_html"},
+        {"submit_assignment"},
+        {"close"},
+    ],
+    ids=["only-login", "two-of-three", "login-and-get-html", "a-009-method", "close"],
+)
+def test_fr003_http_client_matches_protocol_rejects_any_other_gap(missing: set[str]) -> None:
+    with pytest.raises(pytest.fail.Exception, match="EeClassClient"):
+        http_client_matches_protocol(_client_class_lacking(missing))
+
+
+def test_fr003_http_client_matches_protocol_for_the_real_class() -> None:
+    # False until PR #44 is in this branch, True after; any other gap fails (FR-004: on main).
+    http_client_matches_protocol(HttpxEeClassClient)
