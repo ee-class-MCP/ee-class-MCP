@@ -90,7 +90,7 @@ ee-class 有三種下載網址：
 
 ## 繳交作業各狀態 fixture（#46）
 
-2026-12-16 全部由瀏覽器手動另存真實頁面原始碼（`view-source` 與框架原始碼），再依上方規則完成去識別化；**12 份皆為真實頁面快照，無任何手工推導或合成之最小 HTML**。
+2026-12-16 全部由瀏覽器手動另存真實頁面原始碼（`view-source` 與框架原始碼），再依上方規則完成去識別化；**13 份皆為真實頁面快照，無任何手工推導或合成之最小 HTML**。
 
 | 檔案 | 頁面路徑 | 代表狀態 | 來源標註 |
 |---|---|---|---|
@@ -100,6 +100,7 @@ ee-class 有三種下載網址：
 | `homework_report_76640_draft.html` | `/homework/report/1898030/` | 暫存中（有「繳交」「編輯」「刪除」鍵） | 真實頁面另存去識別化 |
 | `course_homework_73959_submitted.html` | `/course/homework/73959` | 已繳交（含「檢視 / 修改我的作業」連結） | 真實頁面另存去識別化 |
 | `homework_report_73959_submitted.html` | `/homework/report/1850078/` | 已繳交（含「此作業已繳交」提示列與「收回作業」按鈕；該作業已批改，故按鈕帶 `disabled` 與 `title="作業已批改，無法收回"`） | 真實頁面另存去識別化 |
+| `homework_report_76598_submitted.html` | `/homework/report/1896773/` | 已繳交且未批改（含「此作業已繳交」提示列與可點擊的「收回作業」按鈕，無「編輯」「刪除」） | 真實頁面另存去識別化 |
 | `homework_report_76598_withdrawn.html` | `/homework/report/1896773/` | 收回後（含「作業編輯中，尚未繳交」、「繳交」「編輯」與保留附件，**沒有刪除鍵**） | 真實頁面另存去識別化 |
 | `homework_editReport_76598_edit.html` | `/homework/editReport/?id=1896773&homeworkId=76598&…` | 編輯作業表單 iframe（FR-007） | 真實頁面另存去識別化 |
 | `course_homework_75556_locked.html` | `/course/homework/75556` | 不可修改（連結文字為「檢視我的作業」） | 真實頁面另存去識別化 |
@@ -125,7 +126,7 @@ ee-class 有三種下載網址：
   - `homework_editReport_76598_edit.html` 對應之實測作業僅有附件、未填正文，故 `textarea[name="content"]` 原本為空。
   - 伺服器原始 HTML 中的 `#media-edit-form_collapse_filelist` 初始為空；既有附件由前端 `uploadModal` 呼叫 `fetchUrl`（`/ajax/sys.pages.attach_get/attachItems/?pageId=report.{report_id}&fileSource=homework&...`）取得後，再由頁內 `renderlist()` 樣板渲染至 `#media-edit-form_collapse_filelist`，每個附件附有個別刪除鍵 `<button type='button' class='close' data-role='delete' data-id='{%= o.data.id %}'>&times;</button>`。
   - `uploadModal`／`uploadArea` 設定確認單檔上限 `maxFileSize` 為 `524288000` bytes（500 MiB），分塊上限 `maxChunkSize` 為 `10000000`。
-- **已繳交與已批改差異**：`homework_report_73959_submitted.html` 雖具「此作業已繳交」提示列與「收回作業」按鈕，但因該作業已批改，按鈕帶有 `disabled` class 與 `title="作業已批改，無法收回"` 且點擊事件為空操作；未批改之已繳交頁則為可點擊的「收回作業」按鈕（無 `disabled`）。
+- **已繳交與已批改差異**：`homework_report_73959_submitted.html` 雖具「此作業已繳交」提示列與「收回作業」按鈕，但因該作業已批改，按鈕帶有 `disabled` class 與 `title="作業已批改，無法收回"` 且點擊事件為空操作；未批改之已繳交頁則為可點擊的「收回作業」按鈕（無 `disabled`，見 `homework_report_76598_submitted.html`）。
 - **收回後狀態**：收回作業後頁面回到「作業編輯中，尚未繳交」，原本上傳的附件保留（見 `homework_report_76598_withdrawn.html` 的 `.fs-filelist`），工具列僅留「編輯」而**不再顯示「刪除」**（重新整理後亦無）。
 
 

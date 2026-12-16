@@ -6,6 +6,7 @@ import pytest
 from bs4 import BeautifulSoup
 
 from eeclass_mcp.client.protocol import (
+    AssignmentAlreadySubmittedError,
     AssignmentNotEditableError,
     AssignmentSubmissionAction,
     DraftNotDeletableError,
@@ -55,6 +56,14 @@ def test_fr002_deletable_draft_report_page() -> None:
     assert result.state is ReportState.DRAFT
     assert result.report_id == "1898030"
     assert _availability(result) == {SAVE: YES, SUBMIT: YES, WITHDRAW: NO, DELETE: YES}
+
+
+def test_fr003_withdrawable_submission_report_page() -> None:
+    result = _detect("homework_report_76598_submitted.html")
+
+    assert result.state is ReportState.SUBMITTED_WITHDRAWABLE
+    assert result.report_id == "1896773"
+    assert _availability(result) == {SAVE: NO, SUBMIT: NO, WITHDRAW: YES, DELETE: NO}
 
 
 def test_fr004_graded_report_page() -> None:
@@ -135,6 +144,13 @@ def test_fr009_submitted_homework_page_defers_withdrawal_to_report_page() -> Non
             DraftNotDeletableError,
         ),
         (
+            "homework_report_76598_submitted.html",
+            AssignmentAlreadySubmittedError,
+            AssignmentAlreadySubmittedError,
+            None,
+            DraftNotDeletableError,
+        ),
+        (
             "homework_report_73959_submitted.html",
             AssignmentNotEditableError,
             AssignmentNotEditableError,
@@ -143,6 +159,13 @@ def test_fr009_submitted_homework_page_defers_withdrawal_to_report_page() -> Non
         ),
         (
             "course_homework_75556_locked.html",
+            AssignmentNotEditableError,
+            AssignmentNotEditableError,
+            AssignmentNotEditableError,
+            DraftNotDeletableError,
+        ),
+        (
+            "course_homework_71213.html",
             AssignmentNotEditableError,
             AssignmentNotEditableError,
             AssignmentNotEditableError,
@@ -205,8 +228,10 @@ def test_fr010_error_for_each_unavailable_operation(
             },
         ),
         ("course_homework_73959_submitted.html", {WITHDRAW: "檢視 / 修改我的作業"}),
+        ("homework_report_76598_submitted.html", {WITHDRAW: "收回作業"}),
         ("homework_report_73959_submitted.html", {}),
         ("course_homework_75556_locked.html", {}),
+        ("course_homework_71213.html", {}),
         ("homework_report_75556_locked.html", {}),
         ("course_homework_77063_non_leader.html", {}),
         ("course_homework_74049_expired.html", {}),
@@ -362,9 +387,11 @@ MISLEADING_CONTENT = """
         ("course_homework_76640_draft.html", ".fs-description dl"),
         ("course_homework_73959_submitted.html", ".fs-description dl"),
         ("course_homework_75556_locked.html", ".fs-description dl"),
+        ("course_homework_71213.html", ".fs-description dl"),
         ("course_homework_77063_non_leader.html", ".fs-description dl"),
         ("course_homework_74049_expired.html", ".fs-description dl"),
         ("homework_report_76640_draft.html", ".app-homework_report-xbox_doc"),
+        ("homework_report_76598_submitted.html", ".app-homework_report-xbox_doc"),
         ("homework_report_73959_submitted.html", ".app-homework_report-xbox_doc"),
         ("homework_report_76598_withdrawn.html", ".app-homework_report-xbox_doc"),
         ("homework_report_75556_locked.html", ".app-homework_report-xbox_doc"),
@@ -391,5 +418,20 @@ def test_fr009_unrelated_button_next_to_the_assignment_button_is_ignored() -> No
     assert result.report_id == "1857908"
 
 
-def test_fr011_graded_homework_page_without_assignment_button_is_unknown() -> None:
-    _assert_unknown(_load("course_homework_71213.html"))
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param("<div class='number'>10</div>", "<div class='number'>-</div>", id="no-score"),
+        pytest.param("<span class='text '>批改結果", "<span>其他", id="no-result-link"),
+    ],
+)
+def test_fr011_no_assignment_button_and_not_graded_is_unknown(old: str, new: str) -> None:
+    _assert_unknown(_replace(_load("course_homework_71213.html"), old, new, 1))
+
+
+def test_fr006_graded_homework_page_without_assignment_button_is_locked() -> None:
+    result = _detect("course_homework_71213.html")
+
+    assert result.state is ReportState.LOCKED
+    assert result.report_id == "1842020"
+    assert _availability(result) == {SAVE: NO, SUBMIT: NO, WITHDRAW: NO, DELETE: NO}

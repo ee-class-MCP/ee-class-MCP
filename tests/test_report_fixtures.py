@@ -21,6 +21,7 @@ NEW_FIXTURES: tuple[str, ...] = (
     "homework_report_76640_draft.html",
     "course_homework_73959_submitted.html",
     "homework_report_73959_submitted.html",
+    "homework_report_76598_submitted.html",
     "homework_report_76598_withdrawn.html",
     "homework_editReport_76598_edit.html",
     "course_homework_75556_locked.html",

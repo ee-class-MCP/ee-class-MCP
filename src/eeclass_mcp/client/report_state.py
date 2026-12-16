@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup, Tag
 
 from eeclass_mcp.client.protocol import (
+    AssignmentAlreadySubmittedError,
     AssignmentNotEditableError,
     AssignmentSubmissionAction,
     DraftNotDeletableError,
@@ -24,6 +25,9 @@ _EDIT = "編輯"
 _SUBMIT = "繳交"
 _DELETE = "刪除"
 _WITHDRAW = "收回作業"
+
+_GRADING_RESULT = "批改結果"
+_NO_SCORE = ("", "-", "尚未批改")
 
 _DRAFT_NOTICE = "作業編輯中，尚未繳交"
 _SUBMITTED_NOTICE = "此作業已繳交"
@@ -53,6 +57,7 @@ def _no(error: type[EeClassClientError] | None) -> OperationCheck:
 
 
 _READ_REPORT = OperationCheck(OperationAvailability.NEEDS_REPORT_PAGE, button=_VIEW_OR_EDIT)
+_ALREADY_SUBMITTED = _no(AssignmentAlreadySubmittedError)
 _NOT_EDITABLE = _no(AssignmentNotEditableError)
 _NOT_DELETABLE = _no(DraftNotDeletableError)
 _NOT_LEADER = _no(NotGroupLeaderError)
@@ -73,6 +78,9 @@ _OPERATIONS = {
     ReportState.SUBMITTED_UNCONFIRMED: _operations(
         _no(None), _no(None), _READ_REPORT, _NOT_DELETABLE
     ),
+    ReportState.SUBMITTED_WITHDRAWABLE: _operations(
+        _ALREADY_SUBMITTED, _ALREADY_SUBMITTED, _yes(_WITHDRAW), _NOT_DELETABLE
+    ),
     ReportState.SUBMITTED_NOT_WITHDRAWABLE: _CLOSED,
     ReportState.LOCKED: _CLOSED,
     ReportState.NOT_GROUP_LEADER: _operations(_NOT_LEADER, _NOT_LEADER, _NOT_LEADER, _NOT_LEADER),
@@ -83,6 +91,7 @@ _OPERATIONS = {
 
 _REPORT_PAGE_ID = re.compile(r"report\.([0-9]+)")
 _REPORT_PATH = re.compile(r"/homework/report/([0-9]+)/?")
+_REPORT_QUERY = re.compile(r"[?&]reportId=([0-9]+)")
 
 
 class _UnrecognizedPageError(Exception):
@@ -126,6 +135,9 @@ def _read_homework_page(root: Tag) -> tuple[ReportState, str | None]:
         for button in root.select(":scope > .text-center.fs-margin-default > a.btn")
         if _text(button) in (_SUBMIT_FORM, _VIEW_OR_EDIT, _VIEW_ONLY)
     ]
+    if not buttons and (result := _grading_result_link(root)):
+        report = _REPORT_QUERY.search(str(result.get("data-url")))
+        return ReportState.LOCKED, report[1] if report else None
     if len(buttons) != 1:
         raise _UnrecognizedPageError(f"Expected one known assignment button, found {len(buttons)}")
     button = buttons[0]
@@ -156,6 +168,15 @@ def _read_homework_page(root: Tag) -> tuple[ReportState, str | None]:
     )
 
 
+def _grading_result_link(root: Tag) -> Tag | None:
+    """Link to the grading result, or ``None`` unless the page also shows a score."""
+    score = root.select_one(":scope > .fs-text-center > .fs-report .number")
+    if score is None or _text(score) in _NO_SCORE:
+        return None
+    links = root.select(":scope > .fs-text-center > a")
+    return next((link for link in links if _text(link) == _GRADING_RESULT), None)
+
+
 def _read_report_page(body: Tag) -> ReportState:
     # The student's own text lives in other modules, so only these two are read.
     alert = body.select_one(".app-homework_report-xbox_alert")
@@ -181,8 +202,11 @@ def _read_report_page(body: Tag) -> ReportState:
             return ReportState.DRAFT
         if tools == [(_EDIT, False)]:
             return ReportState.WITHDRAWN_DRAFT
-    if notice == _SUBMITTED_NOTICE and buttons == [(_WITHDRAW, True)] and not tools:
-        return ReportState.SUBMITTED_NOT_WITHDRAWABLE
+    if notice == _SUBMITTED_NOTICE and not tools:
+        if buttons == [(_WITHDRAW, False)]:
+            return ReportState.SUBMITTED_WITHDRAWABLE
+        if buttons == [(_WITHDRAW, True)]:
+            return ReportState.SUBMITTED_NOT_WITHDRAWABLE
     raise _UnrecognizedPageError(
         f"Report page notice {notice!r}, buttons {buttons} and tools {tools} do not fit together"
     )
