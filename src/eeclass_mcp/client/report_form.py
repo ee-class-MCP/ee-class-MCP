@@ -70,6 +70,16 @@ class ReportForm(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class PressOutcome:
+    """What the page did after a button was pressed; the result is judged by reading it again."""
+
+    refusal: str | None = None
+    """Text of an alert shown after the confirmation was accepted."""
+    note: str | None = None
+    """Anything else unexpected, such as the page not moving on."""
+
+
 def check_local_files(file_paths: Sequence[Path | str] | None) -> list[Path]:
     """Check every file exists and is within 500 MiB; done before any request (A4)."""
     if isinstance(file_paths, (str, Path)):
@@ -203,6 +213,8 @@ class ReportContents:
     title: str | None
     content: str | None
     attachments: list[SubmissionAttachment]
+    content_html: str | None
+    """Raw content; unlike ``content`` it is not empty when there is only an image."""
 
 
 def read_report_contents(page_html: str) -> ReportContents:
@@ -225,4 +237,5 @@ def read_report_contents(page_html: str) -> ReportContents:
         title=title.get_text(strip=True) if title else None,
         content=content_html_to_text(body.decode_contents()) if body else None,
         attachments=attachments,
+        content_html=body.decode_contents().strip() if body else None,
     )

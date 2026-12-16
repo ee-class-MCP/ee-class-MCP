@@ -10,7 +10,7 @@ import json
 import re
 import time
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,7 +18,7 @@ from playwright.async_api import BrowserContext, Dialog, Frame, Page, async_play
 from playwright.async_api import Error as PlaywrightError
 
 from eeclass_mcp.client.protocol import EeClassClientError, SessionExpiredError
-from eeclass_mcp.client.report_form import FormAttachment, FormSnapshot
+from eeclass_mcp.client.report_form import FormAttachment, FormSnapshot, PressOutcome
 from eeclass_mcp.client.report_state import _REPORT_PATH
 
 _FORM = "#media-edit-form"
@@ -30,6 +30,11 @@ _UPLOAD_BYTES_PER_MS = 1_000  # assume at least 1 MB/s
 _POLL_SECONDS = 0.1
 _EDIT_PATH = "/homework/editReport/"
 _LOGIN_PATH = "/index/login"
+# Only the page's own buttons: the student's content may contain links with the same text.
+_REPORT_BUTTONS = (
+    ".app-homework_report-xbox_alert button:visible, "
+    ".app-homework_report-xbox_title .fs-tools a:visible"
+)
 
 # The page checks the editor through fmc.getEditor; the textarea is the fallback without fmc.
 _READ_CONTENT = """() => {
@@ -210,18 +215,75 @@ async def attach_report_form(
     return BrowserReportForm(page, frame, timeout_ms, upload_timeout_ms)
 
 
+async def press_report_button(
+    page: Page, button: str, confirm_text: str, *, timeout_ms: float = 30_000
+) -> PressOutcome:
+    """Press 繳交, 收回作業 or 刪除 on the loaded report page, accepting only ``confirm_text``.
+
+    Raises when nothing was sent: the button is missing, or another window came up and was
+    cancelled. Once the confirmation is accepted it always returns, because the request may have
+    reached ee-class and only reading the page again can tell.
+    """
+    accepted = False
+    unexpected: list[str] = []
+    moved = False
+
+    async def on_dialog(dialog: Dialog) -> None:
+        nonlocal accepted
+        expected = dialog.type == "confirm" and dialog.message.strip() == confirm_text
+        # Recorded before answering, so a lost browser cannot hide that the press went through.
+        accept = expected and not accepted and not unexpected
+        if accept:
+            accepted = True
+        else:
+            unexpected.append(dialog.message)
+        with suppress(PlaywrightError):
+            await (dialog.accept() if accept else dialog.dismiss())
+
+    def on_navigated(frame: Frame) -> None:
+        nonlocal moved
+        if accepted and frame == page.main_frame:
+            moved = True
+
+    page.on("dialog", on_dialog)
+    page.on("framenavigated", on_navigated)
+    label = re.compile(rf"^\s*{re.escape(button)}\s*$")
+    try:
+        await page.locator(_REPORT_BUTTONS, has_text=label).first.click(timeout=timeout_ms)
+    except PlaywrightError as error:
+        if not accepted and not unexpected:
+            raise EeClassClientError(f"Could not press {button!r}: {error}") from error
+
+    deadline = time.monotonic() + timeout_ms / 1000
+    while not moved and not unexpected and time.monotonic() < deadline:
+        await asyncio.sleep(_POLL_SECONDS)
+    if unexpected:
+        text = " / ".join(unexpected)
+        if not accepted:
+            raise EeClassClientError(
+                f"Pressing {button!r} showed {text!r} instead of {confirm_text!r}; cancelled, "
+                "nothing was sent"
+            )
+        return PressOutcome(refusal=text)
+    if moved:
+        return PressOutcome()
+    waited = f"within {timeout_ms / 1000:g} s"
+    if not accepted:
+        return PressOutcome(note=f"no confirmation window appeared {waited}")
+    return PressOutcome(note=f"the page did not move on {waited} after confirming")
+
+
 @asynccontextmanager
-async def open_report_form(
+async def _open_page(
     base_url: str,
     cookies: Mapping[str, str],
     page_path: str,
-    button: str,
     *,
-    headless: bool = True,
-    timeout_ms: float = 30_000,
-    artifacts_dir: Path | None = None,
-) -> AsyncIterator[BrowserReportForm]:
-    """Open ``page_path`` with the session ``cookies`` and press ``button`` to open the form.
+    headless: bool,
+    timeout_ms: float,
+    artifacts_dir: Path | None,
+) -> AsyncIterator[Page]:
+    """Open ``page_path`` with the session ``cookies``.
 
     With ``artifacts_dir``, a failure saves a screenshot and a Playwright trace there and adds
     their paths to the error as a note. Tracing starts after the cookies are set and records no
@@ -248,19 +310,72 @@ async def open_report_form(
                 raise EeClassClientError(f"Could not open {page_path}: {error}") from error
             if _url_path(page.url).lower().startswith(_LOGIN_PATH):
                 raise SessionExpiredError("ee-class asked to log in again while opening the form")
-            form = await attach_report_form(page, button, timeout_ms=timeout_ms)
-            try:
-                yield form
-            except PlaywrightError as error:
-                raise EeClassClientError(
-                    f"The browser failed while filling the form: {error}"
-                ) from error
+            yield page
         except Exception as error:
             if artifacts_dir and context is not None:
                 await _save_artifacts(error, context, page, artifacts_dir)
             raise
         finally:
             await browser.close()
+
+
+@asynccontextmanager
+async def open_report_form(
+    base_url: str,
+    cookies: Mapping[str, str],
+    page_path: str,
+    button: str,
+    *,
+    headless: bool = True,
+    timeout_ms: float = 30_000,
+    artifacts_dir: Path | None = None,
+) -> AsyncIterator[BrowserReportForm]:
+    """Open ``page_path`` (see ``_open_page``) and press ``button`` to open the form."""
+    async with _open_page(
+        base_url,
+        cookies,
+        page_path,
+        headless=headless,
+        timeout_ms=timeout_ms,
+        artifacts_dir=artifacts_dir,
+    ) as page:
+        form = await attach_report_form(page, button, timeout_ms=timeout_ms)
+        try:
+            yield form
+        except PlaywrightError as error:
+            raise EeClassClientError(
+                f"The browser failed while filling the form: {error}"
+            ) from error
+
+
+async def open_and_press(
+    base_url: str,
+    cookies: Mapping[str, str],
+    page_path: str,
+    button: str,
+    confirm_text: str,
+    *,
+    headless: bool = True,
+    timeout_ms: float = 30_000,
+    artifacts_dir: Path | None = None,
+) -> PressOutcome:
+    """Open the report page (see ``_open_page``) and press a button (``press_report_button``)."""
+    outcome = None
+    try:
+        async with _open_page(
+            base_url,
+            cookies,
+            page_path,
+            headless=headless,
+            timeout_ms=timeout_ms,
+            artifacts_dir=artifacts_dir,
+        ) as page:
+            outcome = await press_report_button(page, button, confirm_text, timeout_ms=timeout_ms)
+    except PlaywrightError as error:
+        # Failing to close the browser must not hide that the button was already pressed.
+        if outcome is None:
+            raise EeClassClientError(f"The browser failed on {page_path}: {error}") from error
+    return outcome
 
 
 async def _save_artifacts(

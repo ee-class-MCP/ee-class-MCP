@@ -13,7 +13,7 @@ from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 
-from eeclass_mcp.client.browser_form import open_report_form
+from eeclass_mcp.client.browser_form import open_and_press, open_report_form
 from eeclass_mcp.client.protocol import (
     AssignmentSubmissionResult,
     AuthProvider,
@@ -21,7 +21,8 @@ from eeclass_mcp.client.protocol import (
     ExistingAttachmentPolicy,
     SessionExpiredError,
 )
-from eeclass_mcp.client.report_form import ReportForm
+from eeclass_mcp.client.report_actions import delete_draft, submit, withdraw
+from eeclass_mcp.client.report_form import PressOutcome, ReportForm
 from eeclass_mcp.client.save_draft import save_draft
 from eeclass_mcp.config import Settings
 from eeclass_mcp.models.download import DownloadedFile
@@ -234,16 +235,67 @@ class HttpxEeClassClient:
             existing_attachment_policy=existing_attachment_policy,
         )
 
+    async def submit_assignment(
+        self,
+        assignment_id: str,
+        *,
+        title: str | None = None,
+        content: str | None = None,
+        file_paths: Sequence[Path | str] | None = None,
+        existing_attachment_policy: ExistingAttachmentPolicy | None = None,
+    ) -> AssignmentSubmissionResult:
+        """Submit one assignment, writing the given values first (see ``EeClassClient``)."""
+        return await submit(
+            self.get_html,
+            self._open_report_form,
+            self._press_report_button,
+            assignment_id,
+            title=title,
+            content=content,
+            file_paths=file_paths,
+            existing_attachment_policy=existing_attachment_policy,
+        )
+
+    async def withdraw_assignment(
+        self,
+        assignment_id: str,
+    ) -> AssignmentSubmissionResult:
+        """Withdraw one submitted assignment back into a draft (see ``EeClassClient``)."""
+        return await withdraw(self.get_html, self._press_report_button, assignment_id)
+
+    async def delete_assignment_draft(
+        self,
+        assignment_id: str,
+    ) -> AssignmentSubmissionResult:
+        """Delete the draft of one assignment at once (see ``EeClassClient``)."""
+        return await delete_draft(self.get_html, self._press_report_button, assignment_id)
+
+    def _session_cookies(self) -> dict[str, str]:
+        # Called after get_html, so the jar already holds the current session cookies.
+        return {cookie.name: cookie.value for cookie in self._client.cookies.jar}
+
     def _open_report_form(
         self, page_path: str, button: str
     ) -> AbstractAsyncContextManager[ReportForm]:
-        # Called after get_html, so the jar already holds the current session cookies.
-        cookies = {cookie.name: cookie.value for cookie in self._client.cookies.jar}
         return open_report_form(
             self._base_url,
-            cookies,
+            self._session_cookies(),
             page_path,
             button,
+            headless=self._settings.headless,
+            timeout_ms=self._settings.request_timeout * 1000,
+            artifacts_dir=self.browser_artifacts_dir,
+        )
+
+    async def _press_report_button(
+        self, page_path: str, button: str, confirm_text: str
+    ) -> PressOutcome:
+        return await open_and_press(
+            self._base_url,
+            self._session_cookies(),
+            page_path,
+            button,
+            confirm_text,
             headless=self._settings.headless,
             timeout_ms=self._settings.request_timeout * 1000,
             artifacts_dir=self.browser_artifacts_dir,
