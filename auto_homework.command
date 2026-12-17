@@ -21,12 +21,14 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ ! -f ".env" ]]; then
-  echo "找不到 .env 設定檔。請先雙擊 setup_mcp.command（或複製 .env.example 為 .env）。"
-  if [[ -t 0 ]]; then
-    read -r -p "按 Enter 關閉視窗..."
-  fi
-  exit 1
+echo "[環境準備] 同步 Python 套件（uv sync）..."
+uv sync --quiet || uv sync
+
+if [[ ! -f ".venv/.playwright_ready" ]]; then
+  echo "[環境準備] 首次執行，安裝 Playwright Chromium..."
+  uv run playwright install chromium
+  mkdir -p .venv
+  touch .venv/.playwright_ready
 fi
 
 EXIT_CODE=0

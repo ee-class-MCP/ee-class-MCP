@@ -62,23 +62,27 @@ uv run python scripts/setup_mcp.py --clients antigravity,chatgpt,claude --yes
 
 ## 方式二：AI 一鍵寫作業並繳交 Pipeline（`auto_homework` / `auto_homework_pipeline.py`）
 
-不開外部 AI Agent 軟體，雙擊就跑完整條龍：**登入 → 抓題目與附件 → 呼叫 Gemini / OpenAI API 生成作業 → 預覽按 `y` 確認繳交（或 `d` 存草稿）→ 登出**。
+雙擊 **`auto_homework.command`**（macOS）或 **`auto_homework.bat`**（Windows）即可一鍵跑完完整流程：
 
-1. 在 `.env` 補上一組 API Key（二選一即可）：
-   - Google Gemini：`GEMINI_API_KEY=...`（支援原生讀取 `.pdf` / `.png` / `.jpg` 及 `.docx` / 程式碼／純文字附件）
-   - OpenAI 或相容 API：`OPENAI_API_KEY=...`（可用 `LLM_BASE_URL` 與 `LLM_MODEL` 自訂端點與模型）
-2. 雙擊 **`auto_homework.command`**（macOS）或 **`auto_homework.bat`**（Windows）。
+1. **自動準備環境**：自動執行 `uv sync`、首次自動安裝 Playwright Chromium，若還沒設定 `.env` 會直接引導輸入學號與密碼。
+2. **自動抓題目與附件**：登入 ee-class → 選擇作業 → 讀取作業說明並下載所有附件。
+3. **自動下 Prompt 寫作業**：優先使用 `.env` 中的 `GEMINI_API_KEY` / `OPENAI_API_KEY`；若未設定 API Key，會**自動偵測並呼叫本機已安裝的 AI Agent CLI**（`agy`、`claude`、`codex`、`gemini`，免 API Key）。
+4. **自動開啟檔案供確認**：把產生的解答或程式碼寫入 `downloads/generated_<作業ID>/` 後，**自動在系統預設編輯器／檢視器打開**；你可以直接檢查或修改並存檔。
+5. **按 `y` 確認送出**：確認無誤後在終端機輸入 `y`（即重新讀取你剛存檔的內容並正式繳交；或輸入 `d` 存草稿、`n` 取消），最後自動登出。
 
 ### 常用參數（`scripts/auto_homework_pipeline.py`）
 
 ```bash
-# 只讓 AI 生成內容並印出預覽，不寫入 ee-class
+# 指定本機 Agent CLI（免 API Key，可選 auto / agy / claude / codex / gemini-cli / gemini / openai）
+uv run python scripts/auto_homework_pipeline.py --backend agy --assignment-id 12345
+
+# 只讓 AI 生成內容並自動開啟檔案預覽，不寫入 ee-class
 uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --dry-run
 
 # 指定額外作答要求，並先存成草稿
 uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --instruction "用繁體中文作答並附 Python 程式碼" --draft-only
 
-# 完全自動化：不詢問確認直接正式繳交
+# 完全自動化：不開啟檔案、不詢問確認直接正式繳交
 uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --auto-submit
 ```
 

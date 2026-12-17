@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import subprocess
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,8 +41,64 @@ def test_resolve_llm_config_variants_and_missing_key(tmp_path: Path) -> None:
     assert openai.model == "gpt-4.1"
     assert openai.base_url == "https://custom.example/v1"
 
-    with pytest.raises(ValueError, match="API Key"):
-        pipeline.resolve_llm_config(None, environ={})
+    cli_auto = pipeline.resolve_llm_config(
+        None,
+        environ={},
+        which=lambda name: f"/usr/local/bin/{name}" if name == "agy" else None,
+    )
+    assert cli_auto.provider == "agy"
+    assert cli_auto.cli_path == "/usr/local/bin/agy"
+
+    codex_explicit = pipeline.resolve_llm_config(
+        None,
+        environ={},
+        which=lambda name: "/usr/local/bin/codex" if name == "codex" else None,
+        preferred_backend="codex",
+    )
+    assert codex_explicit.provider == "codex"
+    assert codex_explicit.cli_path == "/usr/local/bin/codex"
+
+    with pytest.raises(ValueError, match="找不到可用的 AI 後端"):
+        pipeline.resolve_llm_config(None, environ={}, which=lambda _name: None)
+
+
+def test_build_cli_agent_command_supports_all_local_agents() -> None:
+    assert pipeline.build_cli_agent_command(
+        pipeline.LlmConfig(provider="agy", cli_path="/bin/agy"), "solve"
+    ) == ["/bin/agy", "--print", "--output-format", "text", "solve"]
+    assert pipeline.build_cli_agent_command(
+        pipeline.LlmConfig(provider="claude", cli_path="/bin/claude"), "solve"
+    ) == ["/bin/claude", "-p", "solve"]
+    assert pipeline.build_cli_agent_command(
+        pipeline.LlmConfig(provider="codex", cli_path="/bin/codex"), "solve"
+    ) == ["/bin/codex", "exec", "solve"]
+    assert pipeline.build_cli_agent_command(
+        pipeline.LlmConfig(provider="gemini-cli", cli_path="/bin/gemini"), "solve"
+    ) == ["/bin/gemini", "-p", "solve"]
+
+
+def test_open_file_in_os_invokes_launcher_and_handles_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "solution.py"
+    target.write_text("print(1)\n", encoding="utf-8")
+
+    opened: list[list[str]] = []
+
+    def fake_popen(cmd: list[str], **_kwargs: object) -> object:
+        opened.append(cmd)
+        return object()
+
+    monkeypatch.setattr(pipeline.sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    assert pipeline.open_file_in_os(target) is True
+    assert opened == [["open", str(target)]]
+
+    def fail_popen(_cmd: list[str], **_kwargs: object) -> object:
+        raise OSError("no gui")
+
+    monkeypatch.setattr(subprocess, "Popen", fail_popen)
+    assert pipeline.open_file_in_os(target) is False
 
 
 def test_extract_attachment_text_for_text_and_docx(tmp_path: Path) -> None:

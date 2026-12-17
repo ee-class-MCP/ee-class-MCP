@@ -1,15 +1,18 @@
 """End-to-end AI homework pipeline for NCU ee-class.
 
-Pipeline:
-  1. Log in to ee-class (using .env credentials) and check LLM API key.
-  2. Fetch current-semester courses and assignments (or target --assignment-id).
-  3. Read full assignment prompt (``get_assignment_detail`` logic) and download attachments.
-  4. Extract text (and send PDF/images natively on Gemini) to generate the homework solution.
-  5. Show preview -> confirm with user (or --auto-submit / --draft-only / --dry-run) -> submit.
-  6. Log out cleanly.
+One-click flow:
+  1. Ensure ``.env`` credentials and resolve AI backend (LLM API key or local AI Agent CLI:
+     ``agy``, ``claude``, ``codex``, ``gemini``).
+  2. Log in to ee-class and let the user pick an assignment (or use ``--assignment-id``).
+  3. Read full assignment prompt and download attachments.
+  4. Generate homework content / attachment via the resolved AI backend.
+  5. Save generated files locally and automatically open them for user review/editing.
+  6. Ask confirmation (``y`` submit, ``d`` draft, ``n`` cancel), re-read any user edits,
+     submit to ee-class, and log out.
 
 Usage:
     uv run python scripts/auto_homework_pipeline.py
+    uv run python scripts/auto_homework_pipeline.py --backend agy --assignment-id 77249
     uv run python scripts/auto_homework_pipeline.py --assignment-id 77249 --dry-run
     uv run python scripts/auto_homework_pipeline.py --assignment-id 77249 --auto-submit
 """
@@ -17,12 +20,17 @@ Usage:
 import argparse
 import asyncio
 import base64
+import contextlib
+import getpass
 import json
 import mimetypes
 import os
 import re
+import shutil
+import subprocess
+import sys
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -46,6 +54,16 @@ _DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 _DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 _DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 _EDITABLE = (ReportState.NOT_SUBMITTED, ReportState.DRAFT, ReportState.WITHDRAWN_DRAFT)
+_PLACEHOLDER_USERNAMES = {"", "your_student_id"}
+_PLACEHOLDER_PASSWORDS = {"", "your_password"}
+_CLI_AGENTS: tuple[tuple[Literal["agy", "claude", "codex", "gemini-cli"], str], ...] = (
+    ("agy", "agy"),
+    ("claude", "claude"),
+    ("codex", "codex"),
+    ("gemini-cli", "gemini"),
+)
+_CLI_PROVIDER_NAMES = frozenset(name for name, _ in _CLI_AGENTS)
+_ALL_BACKENDS = ("auto", "agy", "claude", "codex", "gemini-cli", "gemini", "openai")
 _TEXT_EXTS = frozenset(
     {
         ".txt",
@@ -71,21 +89,25 @@ _TEXT_EXTS = frozenset(
 )
 _GEMINI_INLINE_EXTS = frozenset({".pdf", ".png", ".jpg", ".jpeg"})
 _MAX_GEMINI_INLINE_BYTES = 5 * 1024 * 1024
+_MAX_CLI_INLINE_PROMPT_CHARS = 6000
+
+ProviderName = Literal["gemini", "openai", "agy", "claude", "codex", "gemini-cli"]
 
 
 @dataclass(frozen=True)
 class LlmConfig:
-    """Resolved LLM provider settings."""
+    """Resolved AI backend settings (API or local CLI agent)."""
 
-    provider: Literal["gemini", "openai"]
-    api_key: str
-    model: str
-    base_url: str
+    provider: ProviderName
+    api_key: str = ""
+    model: str = ""
+    base_url: str = ""
+    cli_path: str = ""
 
 
 @dataclass(frozen=True)
 class GeneratedHomework:
-    """Structured homework output produced by the LLM."""
+    """Structured homework output produced by the AI backend."""
 
     title: str | None
     content: str
@@ -111,44 +133,120 @@ def _parse_dotenv(env_path: Path | None) -> dict[str, str]:
     return values
 
 
+def _write_env_credentials(
+    env_path: Path, username: str, password: str, example_path: Path | None = None
+) -> None:
+    if env_path.is_file():
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    elif example_path is not None and example_path.is_file():
+        lines = example_path.read_text(encoding="utf-8").splitlines()
+    else:
+        lines = []
+
+    updated: list[str] = []
+    saw_user = False
+    saw_pass = False
+    for line in lines:
+        stripped = line.lstrip()
+        if stripped.startswith("EECLASS_USERNAME="):
+            updated.append(f"EECLASS_USERNAME={username}")
+            saw_user = True
+        elif stripped.startswith("EECLASS_PASSWORD="):
+            updated.append(f"EECLASS_PASSWORD={password}")
+            saw_pass = True
+        else:
+            updated.append(line)
+    if not saw_user:
+        updated.append(f"EECLASS_USERNAME={username}")
+    if not saw_pass:
+        updated.append(f"EECLASS_PASSWORD={password}")
+
+    env_path.write_text("\n".join(updated) + "\n", encoding="utf-8")
+    with contextlib.suppress(OSError):
+        os.chmod(env_path, 0o600)
+
+
+def _ensure_eeclass_env(repo_root: Path) -> None:
+    """Prompt to create/populate ``.env`` if ee-class credentials are missing."""
+    env_path = repo_root / ".env"
+    values = _parse_dotenv(env_path)
+    username = os.environ.get("EECLASS_USERNAME") or values.get("EECLASS_USERNAME", "")
+    password = os.environ.get("EECLASS_PASSWORD") or values.get("EECLASS_PASSWORD", "")
+    if username.strip() not in _PLACEHOLDER_USERNAMES and password not in _PLACEHOLDER_PASSWORDS:
+        return
+
+    print("首次設定：尚未偵測到 ee-class 登入帳密，請先輸入（將只存在本機 .env）：")
+    try:
+        new_user = input("  學號（EECLASS_USERNAME）：").strip()
+        new_pass = getpass.getpass("  密碼（EECLASS_PASSWORD，輸入時不顯示）：")
+    except EOFError as exc:
+        raise ValueError("尚未設定 .env 帳密，無法登入 ee-class。") from exc
+    if not new_user or not new_pass:
+        raise ValueError("學號或密碼為空，請在 .env 填入 EECLASS_USERNAME 與 EECLASS_PASSWORD。")
+
+    _write_env_credentials(env_path, new_user, new_pass, example_path=repo_root / ".env.example")
+    print("  已儲存帳密至 .env。\n")
+
+
+def _detect_cli_agent(which: Callable[[str], str | None]) -> LlmConfig | None:
+    for provider, executable in _CLI_AGENTS:
+        found = which(executable)
+        if found:
+            return LlmConfig(provider=provider, cli_path=found)
+    return None
+
+
 def resolve_llm_config(
     env_path: Path | None = None,
     *,
     environ: Mapping[str, str] | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    preferred_backend: str = "auto",
 ) -> LlmConfig:
-    """Resolve Gemini or OpenAI-compatible LLM credentials from env and ``.env``."""
+    """Resolve an AI backend from API keys in ``.env``/env or installed local Agent CLIs."""
     merged = _parse_dotenv(env_path)
     merged.update(os.environ if environ is None else environ)
 
     def get(name: str) -> str:
         return merged.get(name, "").strip()
 
-    raw_provider = get("LLM_PROVIDER").lower()
+    backend = (preferred_backend if preferred_backend != "auto" else "") or get("LLM_PROVIDER")
+    backend = backend.lower() or "auto"
     gemini_key = get("GEMINI_API_KEY")
     openai_key = get("OPENAI_API_KEY")
     generic_key = get("LLM_API_KEY")
     base_url = get("LLM_BASE_URL")
     model = get("LLM_MODEL")
 
-    if raw_provider in ("", "auto"):
+    if backend == "auto":
         if gemini_key or "generativelanguage" in base_url:
-            provider: Literal["gemini", "openai"] = "gemini"
+            provider: ProviderName = "gemini"
         elif openai_key or generic_key:
             provider = "openai"
         else:
+            cli_cfg = _detect_cli_agent(which)
+            if cli_cfg is not None:
+                return cli_cfg
             raise ValueError(
-                "尚未設定 AI 模型 API Key。請在 .env 加入 GEMINI_API_KEY 或 OPENAI_API_KEY"
-                "（或使用外部 AI Agent 搭配 setup_mcp 自動接線）。"
+                "找不到可用的 AI 後端：請在 .env 設定 GEMINI_API_KEY / OPENAI_API_KEY，"
+                "或在本機安裝 agy / claude / codex / gemini CLI。"
             )
-    elif raw_provider in ("gemini", "openai"):
-        provider = raw_provider  # type: ignore[assignment]
+    elif backend in ("gemini", "openai", "agy", "claude", "codex", "gemini-cli"):
+        provider = backend  # type: ignore[assignment]
     else:
-        raise ValueError(f"不支援的 LLM_PROVIDER={raw_provider!r}（僅支援 auto、gemini、openai）。")
+        raise ValueError(f"不支援的後端 {backend!r}（可選：{', '.join(_ALL_BACKENDS)}）。")
+
+    if provider in _CLI_PROVIDER_NAMES:
+        exe = dict(_CLI_AGENTS)[provider]  # type: ignore[index]
+        cli_path = which(exe)
+        if not cli_path:
+            raise ValueError(f"已指定後端 {provider}，但在系統 PATH 找不到 `{exe}` 指令。")
+        return LlmConfig(provider=provider, cli_path=cli_path)
 
     if provider == "gemini":
         api_key = gemini_key or generic_key
         if not api_key:
-            raise ValueError("已指定 LLM_PROVIDER=gemini，但未設定 GEMINI_API_KEY 或 LLM_API_KEY。")
+            raise ValueError("已指定 gemini，但未設定 GEMINI_API_KEY 或 LLM_API_KEY。")
         return LlmConfig(
             provider="gemini",
             api_key=api_key,
@@ -158,7 +256,7 @@ def resolve_llm_config(
 
     api_key = openai_key or generic_key
     if not api_key:
-        raise ValueError("已指定 LLM_PROVIDER=openai，但未設定 OPENAI_API_KEY 或 LLM_API_KEY。")
+        raise ValueError("已指定 openai，但未設定 OPENAI_API_KEY 或 LLM_API_KEY。")
     return LlmConfig(
         provider="openai",
         api_key=api_key,
@@ -210,8 +308,10 @@ def build_homework_prompt(
     assignment: Assignment,
     extracted_attachments: list[tuple[str, str]],
     extra_instruction: str | None = None,
+    *,
+    attachment_paths: list[Path] | None = None,
 ) -> str:
-    """Build a structured prompt instructing the LLM to return JSON homework output."""
+    """Build a structured prompt instructing the AI backend to return JSON homework output."""
     parts = [
         "你是一位嚴謹的大學課程助教與學生助手，請根據以下作業資訊完成作業。",
         f"課程名稱：{course_name}",
@@ -227,6 +327,12 @@ def build_homework_prompt(
         for filename, body in extracted_attachments:
             parts.append(f"--- 附件：{filename} ---")
             parts.append(body)
+
+    if attachment_paths:
+        parts.append("")
+        parts.append("【本機已下載的作業附件路徑（若有二進位檔如 PDF/圖片可直接讀取）】")
+        for path in attachment_paths:
+            parts.append(f"- {path}")
 
     if extra_instruction and extra_instruction.strip():
         parts.append("")
@@ -249,7 +355,7 @@ def build_homework_prompt(
 
 
 def parse_llm_homework_response(raw_text: str, fallback_title: str) -> GeneratedHomework:
-    """Parse JSON homework output from the LLM, falling back cleanly to plain text."""
+    """Parse JSON homework output from the AI backend, falling back cleanly to plain text."""
     cleaned = raw_text.strip()
     fenced = re.match(r"^```(?:json)?\s*\n(.*?)\n```$", cleaned, re.DOTALL | re.IGNORECASE)
     candidate = fenced.group(1).strip() if fenced else cleaned
@@ -290,6 +396,49 @@ def parse_llm_homework_response(raw_text: str, fallback_title: str) -> Generated
         attachment_filename=filename,
         attachment_content=file_body,
     )
+
+
+def build_cli_agent_command(cfg: LlmConfig, prompt: str) -> list[str]:
+    """Build the non-interactive print/exec argv for a local AI Agent CLI."""
+    if cfg.provider == "agy":
+        return [cfg.cli_path, "--print", "--output-format", "text", prompt]
+    if cfg.provider == "claude":
+        return [cfg.cli_path, "-p", prompt]
+    if cfg.provider == "codex":
+        return [cfg.cli_path, "exec", prompt]
+    if cfg.provider == "gemini-cli":
+        return [cfg.cli_path, "-p", prompt]
+    raise ValueError(f"不支援的 CLI agent：{cfg.provider}")
+
+
+async def call_cli_agent(cfg: LlmConfig, prompt: str, brief_path: Path, cwd: Path) -> str:
+    """Invoke an installed local AI Agent CLI non-interactively and return its output."""
+    brief_path.parent.mkdir(parents=True, exist_ok=True)
+    brief_path.write_text(prompt, encoding="utf-8")
+
+    effective_prompt = prompt
+    if len(prompt) > _MAX_CLI_INLINE_PROMPT_CHARS:
+        effective_prompt = (
+            f"請讀取檔案 {brief_path} 裡的完整作業說明與附件資訊，"
+            "完成作業後嚴格依照檔案最後規定的 JSON 格式只輸出一個 JSON 物件。"
+        )
+
+    cmd = build_cli_agent_command(cfg, effective_prompt)
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=str(cwd),
+    )
+    stdout_bytes, stderr_bytes = await proc.communicate()
+    stdout = stdout_bytes.decode("utf-8", errors="replace").strip()
+    stderr = stderr_bytes.decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0:
+        detail = stderr or stdout or f"exit code {proc.returncode}"
+        raise ValueError(f"本機 AI Agent（{cfg.provider}）執行失敗：{detail}")
+    if not stdout:
+        raise ValueError(f"本機 AI Agent（{cfg.provider}）沒有回傳任何內容。")
+    return stdout
 
 
 async def call_gemini(
@@ -369,17 +518,46 @@ async def call_openai_compatible(
         raise ValueError(f"OpenAI API 回應格式異常：{data}") from exc
 
 
+def open_file_in_os(path: Path) -> bool:
+    """Open ``path`` with the OS default viewer/editor for user inspection."""
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+            return True
+        if sys.platform == "win32":
+            startfile = getattr(os, "startfile", None)
+            if startfile is not None:
+                startfile(str(path))
+                return True
+            return False
+        subprocess.Popen(["xdg-open", str(path)])
+        return True
+    except OSError:
+        return False
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "One-click AI homework pipeline: login -> fetch assignment -> generate -> submit."
+            "One-click AI homework pipeline: login -> fetch -> generate -> open -> submit."
         )
     )
     parser.add_argument("--assignment-id", help="Target assignment ID directly.")
-    parser.add_argument("--instruction", help="Extra instruction passed to the LLM.")
+    parser.add_argument("--instruction", help="Extra instruction passed to the AI.")
+    parser.add_argument(
+        "--backend",
+        choices=_ALL_BACKENDS,
+        default="auto",
+        help="AI backend to use (default: auto-detect API key or local agy/claude/codex/gemini).",
+    )
     parser.add_argument(
         "--save-as-file",
         help="Also write generated content to this filename and upload it as an attachment.",
+    )
+    parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="Do not automatically open the generated file in the OS default viewer.",
     )
     parser.add_argument(
         "--auto-submit",
@@ -410,8 +588,7 @@ def _load_eeclass_settings(show_browser: bool) -> Settings:
         settings.headless = False
     if not settings.username.strip() or not settings.password.get_secret_value():
         raise ValueError(
-            "尚未設定 ee-class 帳號密碼，請先執行 setup_mcp 或在 .env 填入 "
-            "EECLASS_USERNAME 與 EECLASS_PASSWORD。"
+            "尚未設定 ee-class 帳號密碼，請在 .env 填入 EECLASS_USERNAME 與 EECLASS_PASSWORD。"
         )
     return settings
 
@@ -491,15 +668,15 @@ def _choose_submit_mode(args: argparse.Namespace) -> Literal["submit", "draft", 
 async def run_pipeline(args: argparse.Namespace) -> int:
     repo_root = Path(__file__).resolve().parent.parent
     try:
+        _ensure_eeclass_env(repo_root)
         settings = _load_eeclass_settings(args.show_browser)
-        llm_cfg = resolve_llm_config(repo_root / ".env")
+        llm_cfg = resolve_llm_config(repo_root / ".env", preferred_backend=args.backend)
     except ValueError as exc:
         print(f"設定不完整：{exc}")
         return 1
 
-    print(
-        f"[1/6] 已載入設定（AI 模型：{llm_cfg.provider} / {llm_cfg.model}），正在登入 ee-class..."
-    )
+    backend_desc = llm_cfg.model or llm_cfg.cli_path
+    print(f"[1/6] 已載入設定（AI 後端：{llm_cfg.provider} / {backend_desc}），正在登入 ee-class...")
     client = HttpxEeClassClient(settings, PlaywrightAuthProvider(settings))
     logged_in = False
 
@@ -547,6 +724,8 @@ async def run_pipeline(args: argparse.Namespace) -> int:
                 extracted.append((path.name, text))
             elif llm_cfg.provider == "gemini" and path.suffix.lower() in _GEMINI_INLINE_EXTS:
                 binary_for_gemini.append(path)
+            elif llm_cfg.provider in _CLI_PROVIDER_NAMES:
+                print(f"  （將附件路徑交由 {llm_cfg.provider} 直接讀取：{path.name}）")
             else:
                 print(f"  （附件 {path.name} 為二進位格式，無法自動擷取文字）")
 
@@ -558,33 +737,48 @@ async def run_pipeline(args: argparse.Namespace) -> int:
                 raw_hint = ""
             extra_instruction = raw_hint or None
 
-        prompt = build_homework_prompt(course_name, detail, extracted, extra_instruction)
-        print(f"[4/6] 正在呼叫 {llm_cfg.provider} ({llm_cfg.model}) 生成作業...")
+        prompt = build_homework_prompt(
+            course_name,
+            detail,
+            extracted,
+            extra_instruction,
+            attachment_paths=downloaded_paths if llm_cfg.provider in _CLI_PROVIDER_NAMES else None,
+        )
+        print(f"[4/6] 正在自動執行 AI prompt（{llm_cfg.provider}）生成作業...")
+        out_dir = settings.download_dir / f"generated_{target_id}"
         if llm_cfg.provider == "gemini":
             raw_reply = await call_gemini(llm_cfg, prompt, binary_for_gemini)
-        else:
+        elif llm_cfg.provider == "openai":
             raw_reply = await call_openai_compatible(llm_cfg, prompt)
+        else:
+            raw_reply = await call_cli_agent(
+                llm_cfg, prompt, out_dir / "assignment_brief.md", cwd=repo_root
+            )
 
         generated = parse_llm_homework_response(raw_reply, fallback_title=detail.title)
 
+        out_dir.mkdir(parents=True, exist_ok=True)
+        content_file = out_dir / "submission_content.txt"
+        content_file.write_text(generated.content, encoding="utf-8")
+
         upload_files: list[Path] = []
-        out_dir = settings.download_dir / f"generated_{target_id}"
         if args.save_as_file:
-            out_dir.mkdir(parents=True, exist_ok=True)
             safe_name = Path(args.save_as_file.replace("\\", "/")).name
             out_path = out_dir / safe_name
             out_path.write_text(generated.attachment_content or generated.content, encoding="utf-8")
             upload_files.append(out_path)
         elif generated.attachment_filename and generated.attachment_content:
-            out_dir.mkdir(parents=True, exist_ok=True)
             out_path = out_dir / generated.attachment_filename
             out_path.write_text(generated.attachment_content, encoding="utf-8")
             upload_files.append(out_path)
+
+        review_target = upload_files[0] if upload_files else content_file
 
         print("\n=== AI 生成作業預覽 ===")
         print(f"目標作業：[{target_id}] {detail.title}")
         print(f"生成標題：{generated.title}")
         print(f"目前附件：{existing_files or '無'}")
+        print(f"產生檔案：{review_target}")
         print(f"預計上傳附件：{[str(p) for p in upload_files] or '無（僅文字內文）'}")
         print("--- 內文預覽 ---")
         print(generated.content[:1500])
@@ -592,14 +786,26 @@ async def run_pipeline(args: argparse.Namespace) -> int:
             print(f"...（共 {len(generated.content)} 字元）")
         print("======================")
 
+        if not args.no_open and not args.auto_submit:
+            if open_file_in_os(review_target):
+                print(f"已自動開啟產生的檔案供你確認／微調：{review_target}")
+            else:
+                print(f"請自行開啟檢查檔案：{review_target}")
+
         if args.dry_run:
-            print("[5/6] --dry-run 模式：僅預覽生成結果，未寫入 ee-class。")
+            print("[5/6] --dry-run 模式：僅預覽並開啟生成檔案，未寫入 ee-class。")
             return 0
 
         mode = _choose_submit_mode(args)
         if mode == "cancel":
             print("[5/6] 已取消送出。")
             return 0
+
+        final_content = generated.content
+        if review_target == content_file and content_file.is_file():
+            edited = content_file.read_text(encoding="utf-8").strip()
+            if edited:
+                final_content = edited
 
         policy = ExistingAttachmentPolicy.KEEP_AND_ADD if upload_files and existing_files else None
         file_args: list[Path] | None = upload_files or None
@@ -608,7 +814,7 @@ async def run_pipeline(args: argparse.Namespace) -> int:
             result = await client.save_assignment_draft(
                 target_id,
                 title=generated.title,
-                content=generated.content,
+                content=final_content,
                 file_paths=file_args,
                 existing_attachment_policy=policy,
             )
@@ -621,7 +827,7 @@ async def run_pipeline(args: argparse.Namespace) -> int:
             result = await client.submit_assignment(
                 target_id,
                 title=generated.title,
-                content=generated.content,
+                content=final_content,
                 file_paths=file_args,
                 existing_attachment_policy=policy,
             )

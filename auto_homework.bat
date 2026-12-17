@@ -21,11 +21,23 @@ if errorlevel 1 (
     exit /b 1
 )
 
-if not exist ".env" (
-    echo 找不到 .env 設定檔。請先雙擊 setup_mcp.bat（或複製 .env.example 為 .env）。
-    echo.
+echo [環境準備] 同步 Python 套件（uv sync）...
+uv sync --quiet
+if errorlevel 1 (
+    echo uv sync 失敗，請確認 Python 3.14+ 與網路連線。
     pause
     exit /b 1
+)
+
+if not exist ".venv\.playwright_ready" (
+    echo [環境準備] 首次執行，安裝 Playwright Chromium...
+    uv run playwright install chromium
+    if errorlevel 1 (
+        echo Playwright Chromium 安裝失敗。
+        pause
+        exit /b 1
+    )
+    type nul > ".venv\.playwright_ready"
 )
 
 set "EXIT_CODE=0"
