@@ -40,6 +40,34 @@ class FakeClient:
     async def download_file(self, url_or_path, filename=None):
         raise NotImplementedError
 
+    async def save_assignment_draft(
+        self,
+        assignment_id,
+        *,
+        title=None,
+        content=None,
+        file_paths=None,
+        existing_attachment_policy=None,
+    ):
+        raise NotImplementedError
+
+    async def submit_assignment(
+        self,
+        assignment_id,
+        *,
+        title=None,
+        content=None,
+        file_paths=None,
+        existing_attachment_policy=None,
+    ):
+        raise NotImplementedError
+
+    async def withdraw_assignment(self, assignment_id):
+        raise NotImplementedError
+
+    async def delete_assignment_draft(self, assignment_id):
+        raise NotImplementedError
+
     async def close(self) -> None:
         return None
 
