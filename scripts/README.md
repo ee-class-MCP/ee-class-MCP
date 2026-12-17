@@ -1,0 +1,91 @@
+# ee-class MCP 啟動與安裝腳本說明
+
+本資料夾提供兩組雙擊即可執行的工具（**macOS** 與 **Windows** 皆可使用）：
+
+| 用途 | macOS 雙擊執行 | Windows 雙擊執行 | 說明 |
+| --- | --- | --- | --- |
+| **一鍵接上外部 AI Agent**（推薦） | `../setup_mcp.command` | `..\setup_mcp.bat` | 自動安裝套件與 Chromium、設定 `.env` 帳密，並將 `eeclass-mcp` 寫入 AI Agent 的 MCP 設定檔 |
+| **本機直接操作作業流程** | `../start.command` | `..\start.bat` | 不經外部模型，直接登入 → 列出作業 → 選本機檔案／輸入內容 → 存草稿／繳交／收回 → 登出 |
+
+---
+
+## 前置需求（只需安裝一次）
+
+- **[uv](https://docs.astral.sh/uv/)**（會自動管理 Python `>=3.14` 與所有相依套件）
+  - **macOS**：`brew install uv`（或 `curl -LsSf https://astral.sh/uv/install.sh | sh`）
+  - **Windows（PowerShell）**：
+    ```powershell
+    powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+    ```
+
+---
+
+## 方式一：一鍵安裝並接線外部 AI Agent（`setup_mcp`）
+
+雙擊專案根目錄的 **`setup_mcp.command`**（macOS）或 **`setup_mcp.bat`**（Windows），腳本會自動完成：
+
+1. 執行 `uv sync` 與 `uv run playwright install chromium`。
+2. 若尚未設定 `.env` 帳密，引導輸入學號與密碼（寫入 `.env`，不納入 Git 版控）。
+3. 偵測本機已安裝的 AI Agent／IDE，安全合併寫入 `eeclass-mcp` 設定（保留你原本的其他 MCP servers，不會覆蓋）。
+
+### 支援的 AI Agent / IDE 與設定檔路徑
+
+| AI Agent / IDE | macOS 設定檔位置 | Windows 設定檔位置 |
+| --- | --- | --- |
+| **Antigravity** | `~/.gemini/config/mcp_config.json` | `%USERPROFILE%\.gemini\config\mcp_config.json` |
+| **Gemini CLI** | `~/.gemini/settings.json` | `%USERPROFILE%\.gemini\settings.json` |
+| **ChatGPT Desktop / OpenAI Codex** | `~/.codex/config.toml` | `%USERPROFILE%\.codex\config.toml` |
+| **Claude Desktop** | `~/Library/Application Support/Claude/claude_desktop_config.json` | `%APPDATA%\Claude\claude_desktop_config.json` |
+| **Claude Code (CLI)** | `~/.claude.json` | `%USERPROFILE%\.claude.json` |
+| **Cursor** | `~/.cursor/mcp.json` | `%USERPROFILE%\.cursor\mcp.json` |
+| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` |
+| **VS Code (GitHub Copilot)** | `~/Library/Application Support/Code/User/mcp.json` | `%APPDATA%\Code\User\mcp.json` |
+
+### 進階 CLI 參數（`scripts/setup_mcp.py`）
+
+```bash
+# 只預覽會寫入哪些設定，不實際改動檔案
+uv run python scripts/setup_mcp.py --dry-run --skip-env --clients all --yes
+
+# 直接指定要寫入的客戶端（支援 chatgpt 別名對應到 codex）
+uv run python scripts/setup_mcp.py --clients antigravity,chatgpt,claude --yes
+```
+
+設定完成後**重啟對應的 AI Agent**，即可直接用自然語言請模型跑一條龍流程，例如：
+
+> 「幫我用 eeclass-mcp 查這學期還沒交的作業，抓題目說明和附件下來讀完，寫好後先存成草稿給我看。」
+
+---
+
+## 方式二：本機直接操作作業流程（`start` / `run_submission_flow.py`）
+
+如果只想不開瀏覽器、不經外部模型，直接在本機完成 **登入 → 查詢作業 → 上傳檔案／寫標題內文 → 存草稿／繳交／收回 → 登出**：
+
+- **macOS**：雙擊 `start.command`（或在終端機 `./start.command`）
+- **Windows**：雙擊 `start.bat`（或在終端機 `start.bat`）
+
+### 常用參數（`scripts/run_submission_flow.py`）
+
+```bash
+# 只登入並列出本學期全部課程與作業，之後安全登出
+uv run python scripts/run_submission_flow.py --list-only
+
+# 直接對指定作業進行「繳交後立即收回」測試，並顯示 Chromium 操作畫面
+uv run python scripts/run_submission_flow.py --assignment-id 12345 --action submit_withdraw --test-file --show-browser
+
+# 正式繳交本機檔案與標題／內文
+uv run python scripts/run_submission_flow.py --assignment-id 12345 --action submit --file ./report.pdf --title "期末報告" --content "已附上 PDF"
+
+# 印出通用 MCP Client JSON 設定
+uv run python scripts/run_submission_flow.py --print-mcp-config
+```
+
+互動模式下輸入檔案路徑時，**支援直接把檔案從 Finder（macOS）或檔案總管（Windows）拖進終端機視窗**。
+
+---
+
+## 注意事項
+
+- `.env` 僅存於本機（`.gitignore` 已排除），請勿手動加入 Git。
+- 測試流程上傳的暫存測試檔檔名皆以 `eeclass_mcp_test_` 開頭；若使用「繳交後收回」測試，正式交作業前記得把該測試附件移除。
+- 在 ee-class 上，一個作業只要曾經「繳交並收回」過一次，頁面上的「刪除草稿」按鈕就會被系統移除（屬於 ee-class 本身行為）。

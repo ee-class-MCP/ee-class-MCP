@@ -31,6 +31,11 @@ It enables MCP-compatible AI assistants (such as Claude Desktop, Cursor, or IDE 
 | **Courses** | `list_courses` | `semester?: str`, `title?: str` | List all enrolled/historical courses with optional semester and title filters. |
 | **Announcements** | `get_course_announcements` | `course_id: int` | Fetch announcements for a specific course. |
 | **Assignments** | `get_course_assignments` | `course_id: int` | Fetch assignments and submission statuses for a specific course. |
+| **Assignments** | `get_assignment_detail` | `assignment_id: int` | Fetch assignment description (Markdown), status, and attachment download URLs. |
+| **Assignments** | `save_assignment_draft` | `assignment_id: int`, `title?`, `content?`, `file_paths?`, `existing_attachment_policy?` | Save or update an unsubmitted assignment draft. |
+| **Assignments** | `submit_assignment` | `assignment_id: int`, `title?`, `content?`, `file_paths?`, `existing_attachment_policy?` | Formally submit an assignment (existing draft or updated fields). |
+| **Assignments** | `withdraw_assignment` | `assignment_id: int` | Withdraw a submitted assignment back into editable draft state. |
+| **Assignments** | `delete_assignment_draft` | `assignment_id: int` | Delete an unsubmitted assignment draft when deletable. |
 | **Materials** | `get_course_materials` | `course_id: int` | List teaching materials and downloadable attachments for a course. |
 | **Materials** | `download_attachment` | `download_url: str`, `filename?: str` | Download a course attachment to `EECLASS_DOWNLOAD_DIR`. |
 
@@ -86,6 +91,17 @@ It enables MCP-compatible AI assistants (such as Claude Desktop, Cursor, or IDE 
 ---
 
 ## Usage
+
+### One-Click Setup & Launch (macOS / Windows)
+
+- **Register `eeclass-mcp` with your AI Agent automatically** (supports Antigravity, Gemini CLI, ChatGPT Desktop / Codex, Claude Desktop, Claude Code, Cursor, Windsurf, and VS Code):
+  - **macOS**: Double-click `setup_mcp.command` (or run `./setup_mcp.command`)
+  - **Windows**: Double-click `setup_mcp.bat` (or run `setup_mcp.bat`)
+- **Run an interactive headless assignment flow locally** (login → list assignments → save draft / submit / withdraw → logout):
+  - **macOS**: Double-click `start.command` (or run `./start.command`)
+  - **Windows**: Double-click `start.bat` (or run `start.bat`)
+
+See [scripts/README.md](scripts/README.md) for all supported clients, config paths, and CLI options.
 
 ### Run the MCP Server Directly
 
