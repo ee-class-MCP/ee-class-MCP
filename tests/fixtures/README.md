@@ -16,6 +16,9 @@
 | `media_doc_257408.html` | `/media/doc/257408` | 單一教材頁（多個附件） |
 | `course_bulletin_40286.html` | `/course/bulletin/40286` | 課程公告列表 |
 | `bulletin_content.html` | `/bulletin/content/?id=…` | 單一公告內容（公告列表的 `data-url`） |
+| `course_discuss_40286.html` | `/course/discuss/40286` | 討論區列表（6 則課程討論＋1 則教材討論，已最小化） |
+| `course_discuss_40286_type_homework.html` | `/course/discuss/40286?type=homework` | 作業留言分頁（沒有資料） |
+| `course_courseDiscuss_286539.html` | `/course/courseDiscuss/286539` | 討論串（原 PO＋2 則回應，已最小化） |
 | `course_homeworkList_40286.html` | `/course/homeworkList/40286` | 作業列表 |
 | `course_homeworkList_42511.html` | `/course/homeworkList/42511` | 作業列表（沒有資料） |
 | `course_homework_72152.html` | `/course/homework/72152` | 單一作業頁 |
@@ -92,3 +95,15 @@ ee-class 有三種下載網址：
 - `/filedownload` 出錯時回傳 `403`，內容是完整的 ee-class 錯誤頁。「檔案不存在」和「權限不足」的頁面結構相同，`body` 的 class 都有 `body-layout-error`，只差在 `<title>` 與 `.errorMsg` 的文字。所以只看狀態碼分不出原因，要讀錯誤訊息。
 - `/media/docDownload` 的網址帶有 `auth` 參數，屬於登入憑證，不可寫進 log、fixture 或 issue。
 
+## 討論區 fixture（#27）
+
+上面三個 `course_discuss*` / `course_courseDiscuss*` 檔案不是原始回應，是依真實頁面的結構重建的最小版本：
+
+- 只保留解析器需要的區塊（麵包屑的課程連結、分頁計數、列表每一列、討論串每一樓的樓層／作者／時間／按讚數／內文／附件區），頁首、側欄、`<script>`、`<style>`、`<meta>`、回應表單與所有 token 都已刪除。
+- 列表的列、討論串的 `.post` 沿用原本的 class 與屬性（`data-id`、`data-lastPostTime`、`data-sn`、`title` 等）。
+- 姓名依出現順序換成 `使用者01`、`使用者02`…（同一人同一代號，三個檔案之間一致）。討論標題換成 `測試討論 N`、內文換成 `測試討論內文 N`（保留多行結構）、課名換成 `測試課程 A`。大頭貼已移除。
+- 數字 ID、日期時間、回應數與按讚數保留原值。
+- 討論串的原 PO 補了一個附件區塊（`測試附件 1.pdf`，`/filedownload/2809051`）。列表與討論串樣本本身沒有附件，這段結構取自同系統另一篇有附件的討論串（`.fs-filelist`），檔名與大小為假資料。
+- 教材討論列（`/media/doc/{教材}#cmt{留言}`）的標題欄是留言內文片段，不是標題。
+- 列表的相對時間（例如 `2 天前, …`）不會出現在這些檔案中，解析器改讀 `data-lastPostTime` 與 `title`。
+- 小組留言分頁（`?type=team`）沒有真實樣本，解析器的判斷依據是推測，只用 inline HTML 測試。
