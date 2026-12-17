@@ -36,6 +36,10 @@ _POLL_SECONDS = 0.1
 _EDIT_PATH = "/homework/editReport/"
 _LOGIN_PATH = "/index/login"
 # Only the page's own buttons: the student's content may contain links with the same text.
+_FORM_OPEN_BUTTONS = (
+    ".app-course_homework-show > .text-center.fs-margin-default > a.btn:visible, "
+    ".app-homework_report-xbox_title .fs-tools a:visible"
+)
 _REPORT_BUTTONS = (
     ".app-homework_report-xbox_alert button:visible, "
     ".app-homework_report-xbox_title .fs-tools a:visible"
@@ -216,9 +220,7 @@ async def attach_report_form(
     """
     label = re.compile(rf"^\s*{re.escape(button)}\s*$")
     try:
-        await page.locator("a:visible, button:visible", has_text=label).first.click(
-            timeout=timeout_ms
-        )
+        await page.locator(_FORM_OPEN_BUTTONS, has_text=label).first.click(timeout=timeout_ms)
         deadline = time.monotonic() + timeout_ms / 1000
         while not (frames := [f for f in page.frames if _url_path(f.url).startswith(_EDIT_PATH)]):
             if time.monotonic() > deadline:

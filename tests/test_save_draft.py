@@ -633,9 +633,11 @@ async def test_fr008_clearing_the_only_content_raises_without_saving() -> None:
 BASE = "https://eeclass.test"
 
 REPORT_PAGE = """<html><body>
+<div class="app-homework_report-xbox_title"><div class="fs-tools">
 <a href="#" onclick="var f=document.createElement('iframe');
  f.src='/homework/editReport/?id=1';document.body.appendChild(f);return false;">
  <span class="text">編輯</span></a>
+</div></div>
 </body></html>"""
 
 
@@ -786,7 +788,9 @@ class CountingAuth:
     def __init__(self) -> None:
         self.logins = 0
 
-    async def login(self) -> dict[str, str]:
+    async def login(
+        self, username: str | None = None, password: str | None = None
+    ) -> dict[str, str]:
         self.logins += 1
         return {"PHPSESSID": "fake"}
 
@@ -794,6 +798,26 @@ class CountingAuth:
 def http_client(auth: CountingAuth) -> HttpxEeClassClient:
     settings = Settings(_env_file=None, username="u", password="p", base_url=BASE)
     return HttpxEeClassClient(settings, auth, http_client=httpx.AsyncClient(base_url=BASE))
+
+
+def test_fr013_httpx_client_satisfies_protocol() -> None:
+    assert isinstance(http_client(CountingAuth()), EeClassClient)
+
+
+async def test_export_eeclass_cookies_filters_external_domains_and_none_values() -> None:
+    client = http_client(CountingAuth())
+    try:
+        client._client.cookies.set("PHPSESSID", "ee-session", domain="eeclass.test")
+        client._client.cookies.set("SUB", "sub-cookie", domain=".eeclass.test")
+        client._client.cookies.set("PHPSESSID", "evil-session", domain="other.example")
+        client._client.cookies.set("EMPTY", None, domain="eeclass.test")  # type: ignore[arg-type]
+
+        assert client._export_eeclass_cookies() == {
+            "PHPSESSID": "ee-session",
+            "SUB": "sub-cookie",
+        }
+    finally:
+        await client.close()
 
 
 def test_fr013_httpx_client_save_draft_matches_protocol_signature() -> None:
@@ -1038,3 +1062,36 @@ async def test_editor_dropping_leading_spaces_is_accepted(page: Page) -> None:
 )
 def test_editor_html_reads_as_the_text_shown(editor_html: str, text: str) -> None:
     assert content_html_to_text(editor_html) == text
+
+
+@pytest.mark.parametrize("blank", ["   ", "\u00a0", "\n\t"])
+async def test_fr008_whitespace_only_content_raises_without_attachments(blank: str) -> None:
+    form = FakeForm(content_html="舊內容")
+    with pytest.raises(EmptySubmissionError):
+        await run(fake_pages(DRAFT_PAGES), FakeBrowser(form), content=blank)
+    assert form.calls == []
+
+
+async def test_fr008_whitespace_only_content_clears_when_attachment_remains() -> None:
+    form = FakeForm(content_html="舊內容", attachments=[FormAttachment("1", "a.pdf")])
+    await run(
+        draft_pages("a.pdf"),
+        FakeBrowser(form),
+        content=" \n\u00a0 ",
+    )
+    assert form.content_html == ""
+
+
+async def test_attach_report_form_ignores_decoy_edit_link_in_content(page: Page) -> None:
+    decoy = '<div class="app-homework_report-xbox_doc"><a href="#">編輯</a></div>'
+    html = REPORT_PAGE.replace("<body>", f"<body>{decoy}")
+
+    async def handle(route: Route) -> None:
+        path = route.request.url.removeprefix(BASE)
+        body = form_page("") if path.startswith("/homework/editReport/") else html
+        await route.fulfill(body=body, content_type="text/html; charset=utf-8")
+
+    await page.route(f"{BASE}/**", handle)
+    await page.goto(f"{BASE}/homework/report/1/")
+    form = await attach_report_form(page, "編輯", timeout_ms=3000)
+    assert (await form.read()).title == "使用者01_BA3"

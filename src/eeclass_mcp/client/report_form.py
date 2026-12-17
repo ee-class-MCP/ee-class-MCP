@@ -130,7 +130,12 @@ async def fill_report_form(
         raise EeClassClientError(
             "An existing attachment has no delete button; not changing anything"
         )
-    content_html = current.content_html if content is None else text_to_content_html(content)
+    if content is None:
+        content_html = current.content_html
+    elif content.strip(" \t\r\n\u00a0") == "":
+        content_html = ""
+    else:
+        content_html = text_to_content_html(content)
     attachment_count = (0 if replace else len(old_ids)) + len(files)
     if content_html == "" and attachment_count == 0:
         raise EmptySubmissionError("Neither content nor attachments would remain on the report")
