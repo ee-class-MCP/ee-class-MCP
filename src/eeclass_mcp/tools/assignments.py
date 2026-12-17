@@ -6,7 +6,7 @@ from mcp.server.mcpserver import Context, MCPServer
 
 from eeclass_mcp.app_context import get_app_context
 from eeclass_mcp.models.assignment import Assignment
-from eeclass_mcp.parsers.assignment import parse_assignments
+from eeclass_mcp.parsers.assignment import parse_assignment_detail, parse_assignments
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,20 @@ async def get_course_assignments(ctx: Context, course_id: int) -> list[Assignmen
 
     logger.debug("Parsed %d assignments for course %d.", len(assignments), course_id)
     return assignments
+
+
+async def get_assignment_detail(ctx: Context, assignment_id: int | str) -> Assignment:
+    """Get detailed information for a specific NCU ee-class assignment.
+
+    Args:
+        assignment_id: The assignment ID on ee-class.
+    """
+    app = get_app_context(ctx)
+    html = await app.client.get_html(f"/course/homework/{assignment_id}")
+    assignment = parse_assignment_detail(html, str(assignment_id))
+
+    logger.debug("Parsed assignment %d.", assignment_id)
+    return assignment
 
 
 def register(mcp: MCPServer) -> None:
