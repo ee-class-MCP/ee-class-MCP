@@ -311,9 +311,43 @@ def _prompt_policy(existing_files: list[str]) -> ExistingAttachmentPolicy:
         print("請輸入 1 或 2。")
 
 
+def _has_submission_payload(
+    inputs: SubmissionInputs, current_content: str | None, existing_files: list[str]
+) -> bool:
+    has_new_files = bool(inputs.file_paths) or inputs.use_temp_test_file
+    keeps_existing_files = (
+        bool(existing_files) and inputs.policy is not ExistingAttachmentPolicy.REPLACE_ALL
+    )
+    final_content = inputs.content if inputs.content is not None else (current_content or "")
+    return has_new_files or keeps_existing_files or bool(final_content.strip())
+
+
+def _prompt_empty_submission_choice(action: str) -> str:
+    default_key = "2" if action == "submit_withdraw" else "1"
+    print(
+        "\n此作業目前沒有已儲存的內文或附件，"
+        "ee-class 規定至少需要「上傳檔案」或「輸入內文」才能送出："
+    )
+    print("  [1] 重新輸入檔案或內文")
+    print(f"  [2] 改用自動產生的暫存測試檔（{TEST_FILE_PREFIX}*.txt）")
+    print("  [q] 取消並登出")
+    while True:
+        try:
+            raw = input(f"請選擇（直接按 Enter 選 [{default_key}]）：").strip().lower()
+        except EOFError:
+            return "q"
+        choice = default_key if raw == "" else raw
+        if choice in ("1", "2", "q"):
+            return choice
+        print("請輸入 1、2 或 q。")
+
+
 def _collect_submission_inputs(
-    args: argparse.Namespace, action: str, existing_files: list[str]
-) -> SubmissionInputs:
+    args: argparse.Namespace,
+    action: str,
+    current_content: str | None,
+    existing_files: list[str],
+) -> SubmissionInputs | None:
     cli_content: str | None = args.content
     if args.content_file is not None:
         cli_content = _read_text_file(args.content_file)
@@ -335,51 +369,60 @@ def _collect_submission_inputs(
             policy = ExistingAttachmentPolicy.KEEP_AND_ADD
         else:
             policy = None
-        return SubmissionInputs(
+        inputs = SubmissionInputs(
             file_paths=file_paths,
             title=args.title,
             content=cli_content,
             policy=policy,
             use_temp_test_file=args.test_file,
         )
+        if not _has_submission_payload(inputs, current_content, existing_files):
+            raise ValueError(
+                "此作業目前沒有已儲存的內文或附件，"
+                "請至少提供 --file、--content、--content-file 或 --test-file。"
+            )
+        return inputs
 
-    file_paths = _prompt_files()
-    try:
-        raw_title = input("標題（留空保留目前／預設標題）：")
-    except EOFError:
-        raw_title = ""
-    title = raw_title if raw_title != "" else None
-    content = _prompt_content()
-
-    use_temp_test_file = False
-    if (
-        action == "submit_withdraw"
-        and not file_paths
-        and title is None
-        and content is None
-        and not existing_files
-    ):
+    while True:
+        file_paths = _prompt_files()
         try:
-            ans = input("未指定任何檔案或內容，是否改用自動產生的暫存測試檔？[Y/n]：").strip()
+            raw_title = input("標題（留空保留目前／預設標題）：")
         except EOFError:
-            ans = "n"
-        use_temp_test_file = ans.lower() in ("", "y", "yes")
+            raw_title = ""
+        title = raw_title if raw_title != "" else None
+        content = _prompt_content()
 
-    has_files = bool(file_paths) or use_temp_test_file
-    if args.policy and has_files and existing_files:
-        policy = ExistingAttachmentPolicy(args.policy)
-    elif has_files and existing_files:
-        policy = _prompt_policy(existing_files)
-    else:
-        policy = None
+        use_temp_test_file = False
+        provisional = SubmissionInputs(
+            file_paths=file_paths,
+            title=title,
+            content=content,
+            policy=ExistingAttachmentPolicy(args.policy) if args.policy else None,
+            use_temp_test_file=False,
+        )
+        if not _has_submission_payload(provisional, current_content, existing_files):
+            choice = _prompt_empty_submission_choice(action)
+            if choice == "1":
+                continue
+            if choice == "q":
+                return None
+            use_temp_test_file = True
 
-    return SubmissionInputs(
-        file_paths=file_paths,
-        title=title,
-        content=content,
-        policy=policy,
-        use_temp_test_file=use_temp_test_file,
-    )
+        has_files = bool(file_paths) or use_temp_test_file
+        if args.policy and has_files and existing_files:
+            policy = ExistingAttachmentPolicy(args.policy)
+        elif has_files and existing_files:
+            policy = _prompt_policy(existing_files)
+        else:
+            policy = None
+
+        return SubmissionInputs(
+            file_paths=file_paths,
+            title=title,
+            content=content,
+            policy=policy,
+            use_temp_test_file=use_temp_test_file,
+        )
 
 
 def _validate_state_for_action(state: ReportState, action: str, assignment_id: str) -> bool:
@@ -569,10 +612,13 @@ async def run_flow(args: argparse.Namespace) -> int:
         inputs: SubmissionInputs | None = None
         if action in _WRITE_ACTIONS:
             try:
-                inputs = _collect_submission_inputs(args, action, existing_files)
+                inputs = _collect_submission_inputs(args, action, current_content, existing_files)
             except (OSError, UnicodeDecodeError, ValueError) as exc:
                 print(f"輸入參數有誤：{exc}")
                 return 1
+            if inputs is None:
+                print("已取消作業操作，準備登出。")
+                return 0
 
         _print_summary(target_id, target_label, action, state, inputs)
         try:
@@ -593,6 +639,9 @@ async def run_flow(args: argparse.Namespace) -> int:
             _print_result("已刪除草稿", await client.delete_assignment_draft(target_id))
 
         return 0
+    except EeClassClientError as exc:
+        print(f"操作失敗：{exc}")
+        return 1
     finally:
         if logged_in:
             print("[5/5] 正在登出...")

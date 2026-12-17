@@ -1,9 +1,11 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 
 cd /d "%~dp0"
-set "PATH=%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;%PATH%"
+set "PATH=%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\Microsoft\WinGet\Links;%PATH%"
 
 echo ========================================
 echo   ee-class MCP 一鍵安裝與 AI Agent 接線
@@ -13,7 +15,7 @@ echo.
 where uv >nul 2>&1
 if errorlevel 1 (
     echo 找不到 uv，請先在 PowerShell 安裝 uv：
-    echo   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+    echo   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 ^| iex"
     echo.
     pause
     exit /b 1
