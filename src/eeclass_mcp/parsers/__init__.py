@@ -5,7 +5,7 @@ from .assignment import parse_assignment_detail, parse_assignments
 from .course import parse_courses
 from .discussion import parse_discussion_thread, parse_discussions
 from .event import parse_events
-from .material import parse_materials
+from .material import parse_material_detail, parse_materials
 from .quiz import parse_quiz_detail, parse_quizzes
 
 __all__ = [
@@ -17,6 +17,7 @@ __all__ = [
     "parse_discussion_thread",
     "parse_discussions",
     "parse_events",
+    "parse_material_detail",
     "parse_materials",
     "parse_quiz_detail",
     "parse_quizzes",
