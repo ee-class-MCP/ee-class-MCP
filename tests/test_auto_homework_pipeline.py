@@ -3,7 +3,7 @@
 import argparse
 import importlib.util
 import json
-import subprocess
+import webbrowser
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -108,21 +108,21 @@ def test_open_file_in_os_invokes_launcher_and_handles_errors(
     target = tmp_path / "homework.pdf"
     target.write_bytes(b"%PDF-1.4\n")
 
-    opened: list[list[str]] = []
+    opened: list[str] = []
 
-    def fake_popen(cmd: list[str], **_kwargs: object) -> object:
-        opened.append(cmd)
-        return object()
+    def fake_open(url: str, *_args: object, **_kwargs: object) -> bool:
+        opened.append(url)
+        return True
 
     monkeypatch.setattr(pipeline.sys, "platform", "darwin")
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(pipeline.webbrowser, "open", fake_open)
     assert pipeline.open_file_in_os(target) is True
-    assert opened == [["open", str(target)]]
+    assert opened == [target.resolve().as_uri()]
 
-    def fail_popen(_cmd: list[str], **_kwargs: object) -> object:
-        raise OSError("no gui")
+    def fail_open(_url: str, *_args: object, **_kwargs: object) -> bool:
+        raise webbrowser.Error("no browser")
 
-    monkeypatch.setattr(subprocess, "Popen", fail_popen)
+    monkeypatch.setattr(pipeline.webbrowser, "open", fail_open)
     assert pipeline.open_file_in_os(target) is False
 
 

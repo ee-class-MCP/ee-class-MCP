@@ -30,17 +30,18 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import time
+import warnings
+import webbrowser
 import zipfile
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-from xml.etree import ElementTree as ET
 
 import httpx
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 from playwright.async_api import async_playwright
 
 from eeclass_mcp.client.auth import PlaywrightAuthProvider
@@ -488,15 +489,15 @@ def _extract_docx_text(path: Path) -> str | None:
             xml_bytes = zf.read("word/document.xml")
     except OSError, KeyError, zipfile.BadZipFile:
         return None
-    try:
-        root = ET.fromstring(xml_bytes)
-    except ET.ParseError:
-        return None
 
-    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    xml_text = xml_bytes.decode("utf-8", errors="replace")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(xml_text, "html.parser")
+
     paragraphs: list[str] = []
-    for para in root.findall(".//w:p", ns):
-        texts = [node.text for node in para.findall(".//w:t", ns) if node.text]
+    for para in soup.find_all("w:p"):
+        texts = [node.get_text() for node in para.find_all("w:t") if node.get_text()]
         if texts:
             paragraphs.append("".join(texts))
     return "\n".join(paragraphs)
@@ -1131,18 +1132,14 @@ async def call_openai_compatible(
 def open_file_in_os(path: Path) -> bool:
     """Open ``path`` with the OS default viewer/editor."""
     try:
-        if sys.platform == "darwin":
-            subprocess.Popen(["open", str(path)])
-            return True
         if sys.platform == "win32":
             startfile = getattr(os, "startfile", None)
             if startfile is not None:
                 startfile(str(path))
                 return True
             return False
-        subprocess.Popen(["xdg-open", str(path)])
-        return True
-    except OSError:
+        return bool(webbrowser.open(path.resolve().as_uri()))
+    except OSError, webbrowser.Error:
         return False
 
 

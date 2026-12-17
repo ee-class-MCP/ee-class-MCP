@@ -401,7 +401,8 @@ def _ensure_env(repo_root: Path, *, skip_env: bool, dry_run: bool) -> None:
     try:
         password = getpass.getpass("   請輸入 ee-class 密碼（EECLASS_PASSWORD，輸入時不顯示）：")
     except EOFError:
-        password = ""
+        print("   密碼為空，已略過寫入 .env。")
+        return
     if not password:
         print("   密碼為空，已略過寫入 .env。")
         return
@@ -420,15 +421,15 @@ def _select_targets(
     if clients_arg:
         selected: list[ClientTarget] = []
         for raw in clients_arg.split(","):
-            token = raw.strip().lower()
-            if not token:
+            client_name = raw.strip().lower()
+            if not client_name:
                 continue
-            if token == "all":
+            if client_name == "all":
                 return list(all_targets)
-            key = _CLIENT_ALIASES.get(token, token)
+            key = _CLIENT_ALIASES.get(client_name, client_name)
             if key not in by_key:
                 supported = ", ".join([*by_key, *_CLIENT_ALIASES, "all"])
-                raise SystemExit(f"不支援的 client：{token}（可選：{supported}）")
+                raise SystemExit(f"不支援的 client：{client_name}（可選：{supported}）")
             if by_key[key] not in selected:
                 selected.append(by_key[key])
         return selected
