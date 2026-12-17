@@ -1,7 +1,14 @@
 """Shared Pydantic models used across client, parsers, and MCP tools."""
 
 from .announcement import Announcement
-from .assignment import Assignment, AssignmentStatus
+from .assignment import (
+    Assignment,
+    AssignmentStatus,
+    AssignmentSubmissionAction,
+    AssignmentSubmissionResult,
+    ExistingAttachmentPolicy,
+    SubmissionAttachment,
+)
 from .attachment import Attachment
 from .auth import AuthStatus, LoginResult, LogoutResult
 from .course import Course
@@ -16,6 +23,8 @@ __all__ = [
     "Announcement",
     "Assignment",
     "AssignmentStatus",
+    "AssignmentSubmissionAction",
+    "AssignmentSubmissionResult",
     "Attachment",
     "AuthStatus",
     "LoginResult",
@@ -26,10 +35,12 @@ __all__ = [
     "DownloadedFile",
     "Event",
     "EventType",
+    "ExistingAttachmentPolicy",
     "MaterialItem",
     "MaterialSource",
     "MaterialType",
     "Post",
     "Quiz",
     "Submission",
+    "SubmissionAttachment",
 ]

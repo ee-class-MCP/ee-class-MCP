@@ -1,5 +1,7 @@
 """Client layer (Playwright auth + httpx session & downloads)."""
 
+from eeclass_mcp.models.assignment import SubmissionAttachment
+
 from . import routes
 from .auth import PlaywrightAuthProvider
 from .http_client import HttpxEeClassClient
@@ -25,7 +27,6 @@ from .protocol import (
     ReportState,
     ReportStateResult,
     SessionExpiredError,
-    SubmissionAttachment,
 )
 from .report_state import detect_report_state
 
