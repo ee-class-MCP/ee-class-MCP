@@ -39,7 +39,6 @@ from eeclass_mcp.client.protocol import (
     NotGroupLeaderError,
     ReportState,
     SessionExpiredError,
-    SubmissionAttachment,
 )
 from eeclass_mcp.client.report_actions import delete_draft, submit, withdraw
 from eeclass_mcp.client.report_form import (
@@ -50,7 +49,7 @@ from eeclass_mcp.client.report_form import (
 )
 from eeclass_mcp.client.save_draft import save_draft
 from eeclass_mcp.config import Settings
-from eeclass_mcp.models.assignment import AssignmentStatus
+from eeclass_mcp.models.assignment import AssignmentStatus, SubmissionAttachment
 from live_submission import (
     CONTENTS_TEST_TEXT,
     CONTENTS_TEST_TITLE,

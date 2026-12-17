@@ -32,10 +32,9 @@ from eeclass_mcp.client.protocol import (
     ExistingAttachmentPolicy,
     NotGroupLeaderError,
     SessionExpiredError,
-    SubmissionAttachment,
 )
 from eeclass_mcp.config import Settings
-from eeclass_mcp.models.assignment import AssignmentStatus
+from eeclass_mcp.models.assignment import AssignmentStatus, SubmissionAttachment
 from eeclass_mcp.models.auth import AuthStatus
 from eeclass_mcp.models.download import DownloadedFile
 
@@ -50,8 +49,8 @@ class TestExistingAttachmentPolicy:
             "REPLACE_ALL": "replace_all",
         }
 
-    def test_defined_in_protocol_and_exported_from_client(self) -> None:
-        assert ExistingAttachmentPolicy.__module__ == "eeclass_mcp.client.protocol"
+    def test_defined_in_models_and_exported_from_client(self) -> None:
+        assert ExistingAttachmentPolicy.__module__ == "eeclass_mcp.models.assignment"
         assert "ExistingAttachmentPolicy" in client_pkg.__all__
         assert client_pkg.ExistingAttachmentPolicy is ExistingAttachmentPolicy
 
@@ -80,9 +79,9 @@ class TestSubmissionResultTypes:
             "DELETE_DRAFT": "delete_draft",
         }
 
-    def test_defined_in_protocol_and_exported(self) -> None:
+    def test_defined_in_models_and_exported(self) -> None:
         for cls in (AssignmentSubmissionAction, SubmissionAttachment, AssignmentSubmissionResult):
-            assert cls.__module__ == "eeclass_mcp.client.protocol"
+            assert cls.__module__ == "eeclass_mcp.models.assignment"
             assert cls.__name__ in client_pkg.__all__
             assert getattr(client_pkg, cls.__name__) is cls
         assert issubclass(SubmissionAttachment, BaseModel)

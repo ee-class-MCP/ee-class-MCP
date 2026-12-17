@@ -2,7 +2,7 @@
 
 from mcp.server.mcpserver import MCPServer
 
-from . import announcements, assignments, auth, courses, materials
+from . import announcements, assignments, auth, courses, materials, submissions
 
 
 def register_tools(mcp: MCPServer) -> None:
@@ -12,3 +12,4 @@ def register_tools(mcp: MCPServer) -> None:
     assignments.register(mcp)
     materials.register(mcp)
     auth.register(mcp)
+    submissions.register(mcp)

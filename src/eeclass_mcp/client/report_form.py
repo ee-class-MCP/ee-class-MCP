@@ -26,10 +26,10 @@ from eeclass_mcp.client.protocol import (
     OperationAvailability,
     ReportState,
     ReportStateResult,
-    SubmissionAttachment,
 )
 from eeclass_mcp.client.report_state import detect_report_state
 from eeclass_mcp.client.routes import _assignment_path
+from eeclass_mcp.models.assignment import SubmissionAttachment
 
 GetHtml = Callable[[str], Awaitable[str]]
 
