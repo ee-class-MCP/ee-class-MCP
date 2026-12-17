@@ -65,7 +65,7 @@ def test_resolve_llm_config_variants_and_missing_key(tmp_path: Path) -> None:
 def test_build_cli_agent_command_supports_all_local_agents() -> None:
     assert pipeline.build_cli_agent_command(
         pipeline.LlmConfig(provider="agy", cli_path="/bin/agy"), "solve"
-    ) == ["/bin/agy", "--print", "--output-format", "text", "solve"]
+    ) == ["/bin/agy", "--output-format", "text", "--print=solve"]
     assert pipeline.build_cli_agent_command(
         pipeline.LlmConfig(provider="claude", cli_path="/bin/claude"), "solve"
     ) == ["/bin/claude", "-p", "solve"]

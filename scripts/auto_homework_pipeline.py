@@ -401,7 +401,7 @@ def parse_llm_homework_response(raw_text: str, fallback_title: str) -> Generated
 def build_cli_agent_command(cfg: LlmConfig, prompt: str) -> list[str]:
     """Build the non-interactive print/exec argv for a local AI Agent CLI."""
     if cfg.provider == "agy":
-        return [cfg.cli_path, "--print", "--output-format", "text", prompt]
+        return [cfg.cli_path, "--output-format", "text", f"--print={prompt}"]
     if cfg.provider == "claude":
         return [cfg.cli_path, "-p", prompt]
     if cfg.provider == "codex":
