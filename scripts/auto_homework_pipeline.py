@@ -800,21 +800,28 @@ async def compile_latex_to_pdf(
     return "playwright"
 
 
-def build_cli_agent_command(cfg: LlmConfig, prompt: str) -> list[str]:
+def build_cli_agent_command(
+    cfg: LlmConfig, prompt: str, *, platform: str | None = None
+) -> list[str]:
     """Build the non-interactive print/exec argv for a local AI Agent CLI."""
     if cfg.provider == "agy":
         cmd = [cfg.cli_path, "--output-format", "text"]
         if cfg.effort:
             cmd.extend(["--effort", cfg.effort])
         cmd.append(f"--print={prompt}")
-        return cmd
-    if cfg.provider == "claude":
-        return [cfg.cli_path, "-p", prompt]
-    if cfg.provider == "codex":
-        return [cfg.cli_path, "exec", prompt]
-    if cfg.provider == "gemini-cli":
-        return [cfg.cli_path, "-p", prompt]
-    raise ValueError(f"不支援的 CLI agent：{cfg.provider}")
+    elif cfg.provider == "claude":
+        cmd = [cfg.cli_path, "-p", prompt]
+    elif cfg.provider == "codex":
+        cmd = [cfg.cli_path, "exec", prompt]
+    elif cfg.provider == "gemini-cli":
+        cmd = [cfg.cli_path, "-p", prompt]
+    else:
+        raise ValueError(f"不支援的 CLI agent：{cfg.provider}")
+
+    plat = platform or sys.platform
+    if plat == "win32" and cfg.cli_path.lower().endswith((".cmd", ".bat")):
+        return ["cmd.exe", "/c", *cmd]
+    return cmd
 
 
 async def call_cli_agent(cfg: LlmConfig, prompt: str, brief_path: Path, cwd: Path) -> str:
@@ -822,8 +829,9 @@ async def call_cli_agent(cfg: LlmConfig, prompt: str, brief_path: Path, cwd: Pat
     brief_path.parent.mkdir(parents=True, exist_ok=True)
     brief_path.write_text(prompt, encoding="utf-8")
 
+    is_batch_wrapper = cfg.cli_path.lower().endswith((".cmd", ".bat"))
     effective_prompt = prompt
-    if len(prompt) > _MAX_CLI_INLINE_PROMPT_CHARS:
+    if sys.platform == "win32" or is_batch_wrapper or len(prompt) > _MAX_CLI_INLINE_PROMPT_CHARS:
         effective_prompt = (
             f"請讀取檔案 {brief_path} 裡的完整系統提示、作業說明與附件資訊，"
             "嚴格依照規範只輸出單一 JSON 物件。"

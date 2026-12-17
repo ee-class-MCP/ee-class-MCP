@@ -13,38 +13,40 @@ echo ========================================
 echo.
 
 where uv >nul 2>&1
-if errorlevel 1 (
-    echo 找不到 uv，請先在 PowerShell 安裝 uv：
-    echo   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 ^| iex"
-    echo.
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto :missing_uv
 
 echo [步驟 1/3] 同步 Python 套件（uv sync）...
 uv sync
-if errorlevel 1 (
-    echo.
-    echo uv sync 失敗，請確認 Python 3.14+ 與網路連線。
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto :sync_fail
 
 echo.
 echo [步驟 2/3] 確認 Playwright Chromium 已安裝...
 uv run playwright install chromium
-if errorlevel 1 (
-    echo.
-    echo Playwright Chromium 安裝失敗。
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto :playwright_fail
 
 echo.
 echo [步驟 3/3] 設定 .env 與註冊外部 AI Agent MCP...
 set "EXIT_CODE=0"
 uv run python scripts\setup_mcp.py %* || set "EXIT_CODE=!errorlevel!"
-
 echo.
 pause
 exit /b !EXIT_CODE!
+
+:missing_uv
+echo 找不到 uv，請先在 PowerShell 安裝 uv：
+echo   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+echo.
+pause
+exit /b 1
+
+:sync_fail
+echo.
+echo uv sync 失敗，請確認 Python 3.14+ 與網路連線。
+pause
+exit /b 1
+
+:playwright_fail
+echo.
+echo Playwright Chromium 安裝失敗。
+pause
+exit /b 1

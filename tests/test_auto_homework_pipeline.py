@@ -90,6 +90,16 @@ def test_build_cli_agent_command_supports_all_local_agents() -> None:
     assert pipeline.build_cli_agent_command(
         pipeline.LlmConfig(provider="gemini-cli", cli_path="/bin/gemini"), "solve"
     ) == ["/bin/gemini", "-p", "solve"]
+    assert pipeline.build_cli_agent_command(
+        pipeline.LlmConfig(provider="claude", cli_path=r"C:\npm\claude.cmd"),
+        "solve",
+        platform="win32",
+    ) == ["cmd.exe", "/c", r"C:\npm\claude.cmd", "-p", "solve"]
+    assert pipeline.build_cli_agent_command(
+        pipeline.LlmConfig(provider="agy", cli_path=r"C:\bin\agy.exe"),
+        "solve",
+        platform="win32",
+    ) == [r"C:\bin\agy.exe", "--output-format", "text", "--print=solve"]
 
 
 def test_open_file_in_os_invokes_launcher_and_handles_errors(
