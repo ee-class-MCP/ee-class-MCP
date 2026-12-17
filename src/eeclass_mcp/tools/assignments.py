@@ -43,3 +43,4 @@ async def get_assignment_detail(ctx: Context, assignment_id: int | str) -> Assig
 def register(mcp: MCPServer) -> None:
     """Register assignment-related tools on the MCPServer."""
     mcp.tool()(get_course_assignments)
+    mcp.tool()(get_assignment_detail)
