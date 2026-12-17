@@ -281,10 +281,12 @@ def test_thread_original_post_time_uses_first_date_of_title():
 
 def test_thread_date_only_is_midnight_and_blank_is_none(caplog):
     html = _thread(_post(0, date="2026-09-01") + _post(1, date="-"))
-    d = parse_discussion_thread(html, "9", now=NOW)
+    with caplog.at_level(logging.WARNING):
+        d = parse_discussion_thread(html, "9", now=NOW)
     assert d.posts[0].posted_at == datetime(2026, 9, 1, 0, 0, tzinfo=TAIPEI)
     assert d.posts[1].posted_at is None
     assert d.last_post_at is None
+    assert caplog.records == []
 
 
 def test_thread_unparseable_date_is_none_with_warning(caplog):
@@ -364,3 +366,38 @@ def test_other_real_pages_are_rejected(name):
 def test_board_page_is_not_a_thread():
     with pytest.raises(ValueError, match="discussion thread"):
         parse_discussion_thread(_load("course_discuss_40286.html"), "1")
+
+
+def test_list_comment_and_blank_nodes_before_last_post_time():
+    row = _row(
+        attrs="",
+        cell="<!-- comment -->\n  09-01<span class='lastPosterName'>, 使用者01</span>",
+        cell_title="",
+    )
+    (item,) = parse_discussions(_board(row), "1", now=NOW)
+    assert item.last_post_at == datetime(2026, 9, 1, 0, 0, tzinfo=TAIPEI)
+
+
+def test_list_material_link_with_query_before_fragment():
+    row = _row(href="/media/doc/55?x=1#cmt88")
+    (item,) = parse_discussions(_board(row), "1", now=NOW)
+    assert item.type is DiscussionType.MATERIAL
+    assert item.material_id == "55"
+    assert item.id == "88"
+
+
+def test_list_homework_non_http_href_is_skipped():
+    row = _row(href="javascript:void(0)")
+    assert parse_discussions(_board(row, body_class="body-layout-homeworkDiscuss"), "1") == []
+
+
+def test_thread_attachment_query_slash_and_empty_size():
+    attach = (
+        '<div class="fs-filelist"><ul><li><div class="text">'
+        '<a href="/filedownload/77?next=/course/1"><span class="text">a.pdf'
+        '<span class="fs-hint">()</span></span></a></div></li></ul></div>'
+    )
+    d = parse_discussion_thread(_thread(_post(0, extra=attach)), "9", now=NOW)
+    att = d.posts[0].attachments[0]
+    assert att.id == "77"
+    assert att.file_size is None

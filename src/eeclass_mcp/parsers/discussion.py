@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, Comment, Tag
 
 from eeclass_mcp.models.attachment import Attachment
 from eeclass_mcp.models.discussion import Discussion, DiscussionType, Post
@@ -17,7 +17,8 @@ from .course import DEFAULT_BASE_URL
 logger = logging.getLogger(__name__)
 
 _THREAD_HREF = re.compile(r"^/course/courseDiscuss/(\d+)")
-_MATERIAL_HREF = re.compile(r"^/media/doc/(\d+)#cmt(\d+)")
+_MATERIAL_HREF = re.compile(r"^/media/doc/(\d+)(?:\?[^#]*)?#cmt(\d+)")
+_FILE_HREF = re.compile(r"^/filedownload/(\d+)")
 _COURSE_HREF = re.compile(r"^/course/(\d+)$")
 _TYPE_PARAM = re.compile(r"[?&]type=(homework|team)\b")
 _BODY_LAYOUT = {"homeworkDiscuss": DiscussionType.HOMEWORK, "teamDiscuss": DiscussionType.TEAM}
@@ -99,7 +100,14 @@ def _last_post_time(row: Tag, now: datetime | None) -> datetime | None:
         m = _DATE_IN_TEXT.search(_attr(cell, "title"))
         value = m.group(0) if m else ""
     if not value and cell is not None:
-        value = next((s.strip() for s in cell.find_all(string=True, recursive=False)), "")
+        value = next(
+            (
+                t
+                for s in cell.find_all(string=True, recursive=False)
+                if not isinstance(s, Comment) and (t := s.strip())
+            ),
+            "",
+        )
         value = value.strip(", ")
     return _lenient_datetime(value, now)
 
@@ -151,6 +159,14 @@ def _parse_list_row(
     else:
         logger.warning("Skipping a discussion row with unknown link %r.", href)
         return None
+    try:
+        resolved_url = _clean_url(base_url, href)
+        scheme = urlsplit(resolved_url).scheme.lower()
+    except ValueError:
+        scheme = ""
+    if scheme not in {"http", "https"}:
+        logger.warning("Skipping a discussion row with non-HTTP link %r.", href)
+        return None
     return Discussion(
         id=discussion_id,
         course_id=course_id,
@@ -159,7 +175,7 @@ def _parse_list_row(
         reply_count=_reply_count(row),
         last_post_at=_last_post_time(row, now),
         last_poster=_last_poster(row),
-        url=_clean_url(base_url, href),
+        url=resolved_url,
         material_id=material_id,
     )
 
@@ -216,12 +232,13 @@ def _post_attachments(post: Tag, base_url: str) -> list[Attachment]:
             size_el.extract()  # keep the size out of the filename
         name = _text(label) or _text(link)
         if size:
-            size = size.strip("()")
+            size = size.strip("()").strip() or None
         if name:
-            file_id = href.rstrip("/").rsplit("/", 1)[-1].split("?")[0]
+            m = _FILE_HREF.match(href)
+            file_id = m.group(1) if m else None
             attachments.append(
                 Attachment(
-                    id=file_id or None,
+                    id=file_id,
                     filename=name,
                     download_url=_clean_url(base_url, href),
                     file_size=size,
@@ -259,6 +276,13 @@ def _thread_type(soup: BeautifulSoup) -> DiscussionType:
     return DiscussionType.GENERAL
 
 
+def _safe_int(value: str) -> int:
+    try:
+        return int(value)
+    except ValueError:
+        return 0
+
+
 def parse_discussion_thread(
     html: str,
     discussion_id: str,
@@ -288,7 +312,7 @@ def parse_discussion_thread(
         raise ValueError("Cannot find any post in the discussion thread")
     posts = [
         _parse_post(el, floor, base_url, now)
-        for floor, el in enumerate(sorted(post_els, key=lambda e: int(_attr(e, "data-sn") or 0)))
+        for floor, el in enumerate(sorted(post_els, key=lambda e: _safe_int(_attr(e, "data-sn"))))
     ]
     last = posts[-1]
     return Discussion(

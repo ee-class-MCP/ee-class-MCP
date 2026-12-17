@@ -10,9 +10,16 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
+from pydantic import SecretStr
 
-from eeclass_mcp.client.protocol import AuthProvider, EeClassClientError, SessionExpiredError
+from eeclass_mcp.client.protocol import (
+    AuthenticationError,
+    AuthProvider,
+    EeClassClientError,
+    SessionExpiredError,
+)
 from eeclass_mcp.config import Settings
+from eeclass_mcp.models.auth import AuthStatus
 from eeclass_mcp.models.download import DownloadedFile
 
 logger = logging.getLogger(__name__)
@@ -79,25 +86,122 @@ class HttpxEeClassClient:
             http2=True,
         )
         self._owns_client = http_client is None
+        self._cookie_domain = urlparse(self._base_url).hostname or ""
+
+        # Authentication state; only modified while holding _auth_lock.
         self._auth_lock = asyncio.Lock()
         self._authenticated = False
+        self._logged_out = False
+        self._current_username: str | None = None
+        # Set only when the active account differs from the one in settings.
+        self._runtime_username: str | None = None
+        self._runtime_password: SecretStr | None = None
+        self._session_cookies: dict[str, str] = {}
+        # Incremented per login so a request can tell whether its session was already replaced.
+        self._session_version = 0
+        # Never resubmitted: NCU may lock an account after repeated wrong passwords.
+        self._rejected_credentials: set[tuple[str, SecretStr]] = set()
+
+    async def login(self, username: str, password: str) -> None:
+        """Log in with the given credentials; on failure the current session is kept."""
+        username = username.strip()
+        if not username or not password:
+            raise AuthenticationError("Username and password must not be empty.")
+
+        secret = SecretStr(password)
+        async with self._auth_lock:
+            await self._authenticate(username, secret)
+            is_env = (username, secret) == self._env_credentials()
+            self._runtime_username = None if is_env else username
+            self._runtime_password = None if is_env else secret
+            self._logged_out = False
+
+    async def logout(self) -> None:
+        """Forget the session and in-memory credentials, and block automatic re-login.
+
+        This is local only: the session on the ee-class server lasts until it expires.
+        """
+        async with self._auth_lock:
+            self._client.cookies.clear()
+            self._session_cookies = {}
+            self._runtime_username = None
+            self._runtime_password = None
+            self._current_username = None
+            self._rejected_credentials.clear()
+            self._authenticated = False
+            self._logged_out = True
+
+    def get_auth_status(self) -> AuthStatus:
+        """Return the login state and where the credentials for the next login come from."""
+        if self._logged_out:
+            source = "none"
+        elif self._runtime_username is not None:
+            source = "runtime"
+        else:
+            source = "env" if all(self._env_credentials()) else "none"
+        return AuthStatus(
+            authenticated=self._authenticated,
+            username=self._current_username if self._authenticated else None,
+            credential_source=source,
+        )
 
     async def ensure_authenticated(self, *, force: bool = False) -> None:
-        """Ensure session cookies are loaded, using an async lock to avoid duplicate logins."""
-        if self._authenticated and not force:
-            return
+        """Ensure a session is loaded; ``force`` replaces the current one."""
+        if force:
+            await self._renew_session(self._session_version)
+        elif not self._authenticated:
+            await self._renew_session(None)
 
+    async def _renew_session(self, stale_version: int | None) -> None:
+        """Log in again unless another task already replaced session ``stale_version``."""
         async with self._auth_lock:
-            if self._authenticated and not force:
+            if self._logged_out:
+                raise AuthenticationError("Logged out. Call login before making requests.")
+            if self._authenticated and self._session_version != stale_version:
+                # A late response from the old session may have overwritten the new cookies.
+                self._load_session_cookies()
                 return
 
-            logger.info("Authenticating session (force=%s)...", force)
-            cookies = await self._auth_provider.login()
-            self._client.cookies.clear()
-            for name, value in cookies.items():
-                self._client.cookies.set(name, value)
-            self._authenticated = True
-            logger.debug("Injected %d session cookies into httpx client.", len(cookies))
+            self._authenticated = False
+            if self._runtime_username is not None and self._runtime_password is not None:
+                await self._authenticate(self._runtime_username, self._runtime_password)
+            else:
+                await self._authenticate(*self._env_credentials())
+
+    async def _authenticate(self, username: str, password: SecretStr) -> None:
+        """Obtain and activate a new session. The caller must hold ``_auth_lock``."""
+        credentials = (username, password)
+        if credentials in self._rejected_credentials:
+            raise AuthenticationError(
+                "These credentials were already rejected and will not be tried again. "
+                "Correct them in .env, then restart the server."
+            )
+
+        logger.info("Authenticating session...")
+        try:
+            cookies = await self._auth_provider.login(
+                username=username, password=password.get_secret_value()
+            )
+        except AuthenticationError:
+            if username and password:
+                self._rejected_credentials.add(credentials)
+            raise
+
+        self._session_cookies = cookies
+        self._load_session_cookies()
+        self._current_username = username
+        self._session_version += 1
+        self._authenticated = True
+        logger.debug("Injected %d session cookies into httpx client.", len(cookies))
+
+    def _load_session_cookies(self) -> None:
+        self._client.cookies.clear()
+        for name, value in self._session_cookies.items():
+            # Without a domain, httpx would also send the session to external sites.
+            self._client.cookies.set(name, value, domain=self._cookie_domain)
+
+    def _env_credentials(self) -> tuple[str, SecretStr]:
+        return self._settings.username.strip(), self._settings.password
 
     def _is_session_expired(self, response: httpx.Response) -> bool:
         """Detect if ee-class rejected the session or redirected back to the login page.
@@ -105,6 +209,8 @@ class HttpxEeClassClient:
         TODO(browser-team): Refine these checks with real NCU ee-class behavior
         (e.g. specific login URL path or JSON error payload).
         """
+        if urlparse(str(response.url)).hostname != self._cookie_domain:
+            return False
         if response.status_code in {401, 403}:
             return True
         final_path = urlparse(str(response.url)).path.lower()
@@ -119,11 +225,12 @@ class HttpxEeClassClient:
             if path.startswith(("http://", "https://"))
             else urljoin(f"{self._base_url}/", path.lstrip("/"))
         )
+        session_version = self._session_version
         response = await self._client.get(target)
 
         if self._is_session_expired(response):
             logger.warning("Session expired while requesting %s; attempting re-login.", target)
-            await self.ensure_authenticated(force=True)
+            await self._renew_session(session_version)
             response = await self._client.get(target)
             if self._is_session_expired(response):
                 raise SessionExpiredError(
@@ -156,14 +263,17 @@ class HttpxEeClassClient:
             else urljoin(f"{self._base_url}/", url_or_path.lstrip("/"))
         )
 
+        session_version = self._session_version
         for attempt in range(2):
+            if attempt > 0:
+                # Done here rather than inside the stream block so that the expired response is
+                # closed instead of holding its connection open during the browser login.
+                logger.warning("Session expired during download of %s; re-logging in.", target)
+                await self._renew_session(session_version)
+            session_version = self._session_version
             async with self._client.stream("GET", target) as response:
                 if self._is_session_expired(response):
                     if attempt == 0:
-                        logger.warning(
-                            "Session expired during download of %s; re-logging in.", target
-                        )
-                        await self.ensure_authenticated(force=True)
                         continue
                     raise SessionExpiredError(
                         f"Session remained unauthenticated after re-login for {target}"

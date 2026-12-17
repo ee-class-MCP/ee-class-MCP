@@ -1,5 +1,6 @@
 """Client layer (Playwright auth + httpx session & downloads)."""
 
+from . import routes
 from .auth import PlaywrightAuthProvider
 from .http_client import HttpxEeClassClient
 from .protocol import (
@@ -18,4 +19,5 @@ __all__ = [
     "HttpxEeClassClient",
     "PlaywrightAuthProvider",
     "SessionExpiredError",
+    "routes",
 ]
