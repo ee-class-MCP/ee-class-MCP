@@ -317,3 +317,62 @@ async def test_call_gemini_and_openai_with_mock_transport(tmp_path: Path) -> Non
     async with httpx.AsyncClient(transport=httpx.MockTransport(openai_handler)) as oa_client:
         oa_out = await pipeline.call_openai_compatible(oa_cfg, "prompt", http_client=oa_client)
     assert oa_out == '{"latex": "openai ok"}'
+
+
+def test_choose_content_source_supports_ai_local_and_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def make_args(**overrides: object) -> argparse.Namespace:
+        defaults: dict[str, object] = {
+            "source": "ask",
+            "files": [],
+            "title": None,
+            "content": None,
+            "auto_submit": False,
+            "instruction": None,
+            "system_prompt": None,
+            "backend": "auto",
+        }
+        defaults.update(overrides)
+        return argparse.Namespace(**defaults)
+
+    assert pipeline._choose_content_source(make_args(source="local")) == "local"
+    assert pipeline._choose_content_source(make_args(files=["a.pdf"])) == "local"
+    assert pipeline._choose_content_source(make_args(instruction="用中文")) == "ai"
+
+    answers = iter(["", "2", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    assert pipeline._choose_content_source(make_args()) == "ai"
+    assert pipeline._choose_content_source(make_args()) == "local"
+    assert pipeline._choose_content_source(make_args()) == "cancel"
+
+
+def test_collect_local_submission_handles_files_empty_retry_and_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = tmp_path / "my_hw.pdf"
+    report.write_bytes(b"%PDF-1.4\n")
+    args = argparse.Namespace(files=[], title=None, content=None, policy=None)
+
+    # Empty assignment + empty inputs -> choose 'r' to retry -> enter file + title
+    answers = iter(["", "", "", "r", str(report), "我的標題", ""])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    picked = pipeline._collect_local_submission(args, None, [])
+    assert picked is not None
+    files, title, content, policy = picked
+    assert files == [report.resolve()]
+    assert title == "我的標題"
+    assert content is None
+    assert policy is None
+
+    # Assignment with existing attachments asks policy when uploading a file
+    policy_answers = iter([str(report), "", "", "1"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(policy_answers))
+    picked_with_existing = pipeline._collect_local_submission(args, None, ["old.txt"])
+    assert picked_with_existing is not None
+    assert picked_with_existing[3] is pipeline.ExistingAttachmentPolicy.KEEP_AND_ADD
+
+    # Empty pass -> choose 'q' cancels cleanly
+    cancel_answers = iter(["", "", "", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(cancel_answers))
+    assert pipeline._collect_local_submission(args, None, []) is None

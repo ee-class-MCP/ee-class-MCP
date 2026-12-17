@@ -65,16 +65,20 @@ uv run python scripts/setup_mcp.py --clients antigravity,chatgpt,claude --yes
 雙擊 **`auto_homework.command`**（macOS）或 **`auto_homework.bat`**（Windows）即可一鍵跑完完整流程：
 
 1. **自動準備環境**：自動執行 `uv sync`、首次自動安裝 Playwright Chromium，若還沒設定 `.env` 會直接引導輸入學號與密碼。
-2. **自動抓題目與附件**：登入 ee-class → 選擇作業 → 讀取作業說明並下載所有附件。
-3. **固定 LaTeX 格式並自動編譯成 PDF**：套用系統提示詞 [prompts/homework_latex_system.txt](prompts/homework_latex_system.txt) 要求 AI 產出固定學術 LaTeX 格式（優先使用 `.env` API Key；未設則自動呼叫本機 `agy` / `claude` / `codex` / `gemini` CLI），存成 `.tex` 並自動編譯成 A4 **`.pdf`**（有安裝 `tectonic`/`xelatex`/`pdflatex` 時直接編譯，否則自動透過內建 Chromium 排版轉 PDF）。
-4. **終端機直接顯示內容預覽**：不額外彈出視窗打擾，直接把完整易讀內容印在終端機裡。
-5. **明確確認才送出（防誤觸登出）**：等待輸入 `y` 正式繳交 PDF、`d` 存成草稿、`o` 用系統檢視器打開 PDF 查看、或 `n` 取消（空白 Enter 不會誤觸取消），最後安全登出。
+2. **自動抓題目與附件**：登入 ee-class → 選擇作業 → 讀取作業說明與附件，接著讓你選擇內容來源：
+   - **`[1]` 交給 AI 自動生成作業（LaTeX → PDF）**：套用 [prompts/homework_latex_system.txt](prompts/homework_latex_system.txt) 固定格式產出 `.tex` 並自動編譯為 A4 `.pdf`。
+   - **`[2]` 上傳自己本機的檔案／自訂標題內文**：直接拖入本機檔案（支援多檔與 Finder／檔案總管拖曳），不需要任何 AI API Key 或 Agent CLI。
+3. **終端機直接顯示內容預覽**：不額外彈出視窗打擾，直接把完整易讀內容印在終端機裡。
+4. **明確確認才送出（防誤觸登出）**：等待輸入 `y` 正式繳交、`d` 存成草稿、`o` 用系統檢視器打開檔案查看、或 `n` 取消（空白 Enter 不會誤觸取消），最後安全登出。
 
 ### 常用參數（`scripts/auto_homework_pipeline.py`）
 
 ```bash
-# 指定本機 Agent CLI 與推理強度（預設 medium）
-uv run python scripts/auto_homework_pipeline.py --backend agy --effort medium --assignment-id 12345
+# 不經過 AI，直接上傳自己的本機檔案並選擇存草稿或繳交
+uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --source local --file ./report.pdf --title "期末報告"
+
+# 指定本機 Agent CLI（預設不加 --effort）
+uv run python scripts/auto_homework_pipeline.py --backend agy --assignment-id 12345
 
 # 套用自訂 LaTeX / 格式系統提示詞
 uv run python scripts/auto_homework_pipeline.py --system-prompt ./my_prompt.txt

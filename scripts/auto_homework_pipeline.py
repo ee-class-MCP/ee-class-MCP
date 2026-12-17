@@ -28,6 +28,7 @@ import json
 import mimetypes
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1004,6 +1005,29 @@ def _parse_args() -> argparse.Namespace:
         help="Optional reasoning effort passed to agy CLI (omitted by default).",
     )
     parser.add_argument(
+        "--source",
+        choices=("ask", "ai", "local"),
+        default="ask",
+        help="Content source: 'ai' (generate LaTeX/PDF), 'local' (upload own files), or 'ask'.",
+    )
+    parser.add_argument(
+        "--file",
+        action="append",
+        dest="files",
+        default=[],
+        help="Local file path to upload (implies --source local).",
+    )
+    parser.add_argument("--title", help="Custom submission title (for --source local).")
+    parser.add_argument("--content", help="Custom plain-text body (for --source local).")
+    parser.add_argument(
+        "--policy",
+        choices=(
+            ExistingAttachmentPolicy.KEEP_AND_ADD.value,
+            ExistingAttachmentPolicy.REPLACE_ALL.value,
+        ),
+        help="Attachment policy when uploading local files to an assignment with existing files.",
+    )
+    parser.add_argument(
         "--open",
         action="store_true",
         help="Also open the generated PDF in the OS viewer automatically.",
@@ -1082,46 +1106,196 @@ def _pick_assignment(items: list[tuple[Course, Assignment]]) -> tuple[Course, As
 
 async def _inspect_report(
     client: HttpxEeClassClient, assignment_id: str
-) -> tuple[ReportState, list[str]]:
+) -> tuple[ReportState, str | None, list[str]]:
     page_html = await client.get_html(f"/course/homework/{assignment_id}")
     found = detect_report_state(page_html)
     if not found.report_id:
-        return found.state, []
+        return found.state, None, []
     report_html = await client.get_html(report_path(found.report_id))
     report_found = detect_report_state(report_html)
-    attachments = [a.filename for a in read_report_contents(report_html).attachments]
-    return report_found.state, attachments
+    contents = read_report_contents(report_html)
+    attachments = [a.filename for a in contents.attachments]
+    return report_found.state, contents.content, attachments
+
+
+def _resolve_existing_file(raw_path: str) -> Path:
+    path = Path(raw_path).expanduser().resolve()
+    if not path.is_file():
+        raise ValueError(f"找不到檔案或不是一般檔案：{raw_path}")
+    return path
+
+
+def _parse_local_file_paths(raw: str) -> list[Path]:
+    if not raw.strip():
+        return []
+    if os.name == "nt":
+        tokens = [token.strip("\"'") for token in shlex.split(raw, posix=False)]
+    else:
+        tokens = shlex.split(raw)
+    return [_resolve_existing_file(token) for token in tokens if token]
+
+
+def _choose_content_source(args: argparse.Namespace) -> Literal["ai", "local", "cancel"]:
+    if args.source in ("ai", "local"):
+        return args.source
+    if args.files or args.title is not None or args.content is not None:
+        return "local"
+    if (
+        args.auto_submit
+        or args.instruction is not None
+        or args.system_prompt is not None
+        or args.backend != "auto"
+    ):
+        return "ai"
+
+    print("\n請選擇作業內容來源：")
+    print("  [1] 交給 AI 自動生成作業（LaTeX -> 轉 PDF）（預設）")
+    print("  [2] 上傳自己本機的檔案／輸入標題與內文")
+    print("  [q] 取消並登出")
+    while True:
+        try:
+            ans = input("請選擇 [1/2/q]（直接按 Enter 選 [1]）：").strip().lower()
+        except EOFError:
+            return "cancel"
+        if ans in ("", "1"):
+            return "ai"
+        if ans == "2":
+            return "local"
+        if ans in ("q", "n"):
+            return "cancel"
+        print("請輸入 1、2 或 q。")
+
+
+def _prompt_local_files() -> list[Path]:
+    while True:
+        try:
+            raw = input("要上傳的本機檔案路徑（可直接拖進視窗，多檔以空白分隔；留空則不選檔）：")
+        except EOFError:
+            return []
+        try:
+            return _parse_local_file_paths(raw)
+        except ValueError as exc:
+            print(f"路徑有誤：{exc}")
+
+
+def _prompt_local_content() -> str | None:
+    while True:
+        try:
+            raw = input("內文（留空保留目前內文；輸入 @檔案路徑 可從 UTF-8 文字檔讀取）：")
+        except EOFError:
+            return None
+        if raw == "":
+            return None
+        if raw.startswith("@"):
+            try:
+                return _resolve_existing_file(raw[1:].strip()).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                print(f"讀取內文檔案失敗：{exc}")
+                continue
+        return raw
+
+
+def _prompt_attachment_policy(existing_files: list[str]) -> ExistingAttachmentPolicy:
+    print(f"\n此作業目前已有附件：{existing_files}")
+    print("  [1] keep_and_add：保留原有附件並新增（預設）")
+    print("  [2] replace_all：取代全部原有附件")
+    while True:
+        try:
+            raw = input("請選擇附件處理方式（直接按 Enter 選 [1]）：").strip()
+        except EOFError:
+            return ExistingAttachmentPolicy.KEEP_AND_ADD
+        if raw in ("", "1"):
+            return ExistingAttachmentPolicy.KEEP_AND_ADD
+        if raw == "2":
+            return ExistingAttachmentPolicy.REPLACE_ALL
+        print("請輸入 1 或 2。")
+
+
+def _has_local_payload(
+    file_paths: list[Path],
+    content: str | None,
+    policy: ExistingAttachmentPolicy | None,
+    current_content: str | None,
+    existing_files: list[str],
+) -> bool:
+    keeps_existing = bool(existing_files) and policy is not ExistingAttachmentPolicy.REPLACE_ALL
+    final_content = content if content is not None else (current_content or "")
+    return bool(file_paths) or keeps_existing or bool(final_content.strip())
+
+
+def _collect_local_submission(
+    args: argparse.Namespace,
+    current_content: str | None,
+    existing_files: list[str],
+) -> tuple[list[Path], str | None, str | None, ExistingAttachmentPolicy | None] | None:
+    cli_provided = bool(args.files) or args.title is not None or args.content is not None
+    if cli_provided:
+        file_paths = [_resolve_existing_file(p) for p in args.files]
+        if args.policy:
+            policy: ExistingAttachmentPolicy | None = ExistingAttachmentPolicy(args.policy)
+        elif file_paths and existing_files:
+            policy = ExistingAttachmentPolicy.KEEP_AND_ADD
+        else:
+            policy = None
+        if not _has_local_payload(
+            file_paths, args.content, policy, current_content, existing_files
+        ):
+            raise ValueError("此作業目前沒有已儲存的內文或附件，請至少提供 --file 或 --content。")
+        return file_paths, args.title, args.content, policy
+
+    while True:
+        file_paths = _prompt_local_files()
+        try:
+            raw_title = input("標題（留空保留目前／預設標題）：")
+        except EOFError:
+            raw_title = ""
+        title = raw_title if raw_title != "" else None
+        content = _prompt_local_content()
+
+        policy = None
+        if file_paths and existing_files:
+            policy = (
+                ExistingAttachmentPolicy(args.policy)
+                if args.policy
+                else _prompt_attachment_policy(existing_files)
+            )
+
+        if _has_local_payload(file_paths, content, policy, current_content, existing_files):
+            return file_paths, title, content, policy
+
+        print("此作業目前沒有已儲存的內文或附件，至少需要上傳檔案或輸入內文才能送出。")
+        try:
+            retry = input("輸入 r 重新輸入，或輸入 q 取消並登出（預設 r）：").strip().lower()
+        except EOFError:
+            return None
+        if retry in ("q", "n"):
+            return None
 
 
 def _choose_submit_mode(
-    args: argparse.Namespace, pdf_path: Path
+    args: argparse.Namespace, preview_file: Path | None
 ) -> Literal["submit", "draft", "cancel"]:
     if args.auto_submit:
         return "draft" if args.draft_only else "submit"
 
     _flush_stdin()
+    open_hint = "，開啟檔案請輸入 o" if preview_file is not None else ""
     while True:
         try:
             if args.draft_only:
-                ans = (
-                    input("確認將 PDF 存成草稿請輸入 y，開啟 PDF 請輸入 o，取消請輸入 n：")
-                    .strip()
-                    .lower()
-                )
+                ans = input(f"確認存成草稿請輸入 y{open_hint}，取消請輸入 n：").strip().lower()
                 if ans == "y":
                     return "draft"
-                if ans == "o":
-                    open_file_in_os(pdf_path)
+                if ans == "o" and preview_file is not None:
+                    open_file_in_os(preview_file)
                     continue
                 if ans in ("n", "q"):
                     return "cancel"
-                print("請明確輸入 y（存草稿）、o（開啟 PDF）或 n（取消）。")
+                print("請明確輸入 y（存草稿）或 n（取消）。")
                 continue
 
             ans = (
-                input(
-                    "確認正式繳交 PDF 請輸入 y，改存草稿請輸入 d，開啟 PDF 請輸入 o，取消請輸入 n："
-                )
+                input(f"確認正式繳交請輸入 y，改存草稿請輸入 d{open_hint}，取消請輸入 n：")
                 .strip()
                 .lower()
             )
@@ -1131,15 +1305,15 @@ def _choose_submit_mode(
             return "submit"
         if ans == "d":
             return "draft"
-        if ans == "o":
-            if open_file_in_os(pdf_path):
-                print(f"已開啟 PDF：{pdf_path}")
+        if ans == "o" and preview_file is not None:
+            if open_file_in_os(preview_file):
+                print(f"已開啟檔案：{preview_file}")
             else:
-                print(f"無法自動開啟，請手動查看：{pdf_path}")
+                print(f"無法自動開啟，請手動查看：{preview_file}")
             continue
         if ans in ("n", "q"):
             return "cancel"
-        print("請明確輸入 y（正式繳交）、d（存草稿）、o（開啟 PDF）或 n（取消）。")
+        print("請明確輸入 y（正式繳交）、d（存草稿）或 n（取消）。")
 
 
 async def run_pipeline(args: argparse.Namespace) -> int:
@@ -1147,18 +1321,11 @@ async def run_pipeline(args: argparse.Namespace) -> int:
     try:
         _ensure_eeclass_env(repo_root)
         settings = _load_eeclass_settings(args.show_browser)
-        system_prompt = load_system_prompt(Path(args.system_prompt) if args.system_prompt else None)
-        llm_cfg = resolve_llm_config(
-            repo_root / ".env",
-            preferred_backend=args.backend,
-            effort=args.effort,
-        )
     except ValueError as exc:
         print(f"設定不完整：{exc}")
         return 1
 
-    backend_desc = llm_cfg.model or llm_cfg.cli_path
-    print(f"[1/6] 已載入設定（AI 後端：{llm_cfg.provider} / {backend_desc}），正在登入 ee-class...")
+    print("[1/6] 已載入登入設定，正在登入 ee-class...")
     client = HttpxEeClassClient(settings, PlaywrightAuthProvider(settings))
     logged_in = False
 
@@ -1187,10 +1354,76 @@ async def run_pipeline(args: argparse.Namespace) -> int:
         print(f"[3/6] 正在讀取作業 [{target_id}] 題目說明與附件...")
         detail_html = await fetch_assignment_html(client, target_id)
         detail = parse_assignment_detail(detail_html, target_id, settings.base_url)
-        state, existing_files = await _inspect_report(client, target_id)
+        state, current_content, existing_files = await _inspect_report(client, target_id)
         if not args.dry_run and state not in _EDITABLE:
             print(f"作業 [{target_id}] 目前狀態為 {state}，無法儲存或繳交，已停止。")
             return 1
+
+        source = _choose_content_source(args)
+        if source == "cancel":
+            print("已取消，準備登出。")
+            return 0
+
+        if source == "local":
+            local_picked = _collect_local_submission(args, current_content, existing_files)
+            if local_picked is None:
+                print("已取消，準備登出。")
+                return 0
+            local_files, local_title, local_content, local_policy = local_picked
+            print("\n=== 本機繳交內容確認 ===")
+            print(f"目標作業：[{target_id}] {detail.title}")
+            print(f"標題設定：{local_title if local_title is not None else '（保留原標題）'}")
+            print(f"內文設定：{local_content if local_content is not None else '（保留原內文）'}")
+            print(f"上傳檔案：{[str(p) for p in local_files] or '無'}")
+            print(f"原有附件：{existing_files or '無'}")
+            print("========================")
+
+            if args.dry_run:
+                print("[5/6] --dry-run 模式：未寫入 ee-class。")
+                return 0
+
+            mode = _choose_submit_mode(args, local_files[0] if local_files else None)
+            if mode == "cancel":
+                print("[5/6] 已取消送出。")
+                return 0
+
+            file_args: list[Path] | None = local_files or None
+            if mode == "draft":
+                print("[5/6] 正在儲存作業草稿...")
+                result = await client.save_assignment_draft(
+                    target_id,
+                    title=local_title,
+                    content=local_content,
+                    file_paths=file_args,
+                    existing_attachment_policy=local_policy,
+                )
+                print(
+                    f"已儲存草稿：status={result.status}，"
+                    f"附件={[a.filename for a in result.attachments]}"
+                )
+            else:
+                print("[5/6] 正在正式繳交作業...")
+                result = await client.submit_assignment(
+                    target_id,
+                    title=local_title,
+                    content=local_content,
+                    file_paths=file_args,
+                    existing_attachment_policy=local_policy,
+                )
+                print(
+                    f"已正式繳交：status={result.status}，"
+                    f"附件={[a.filename for a in result.attachments]}"
+                )
+            return 0
+
+        system_prompt = load_system_prompt(Path(args.system_prompt) if args.system_prompt else None)
+        llm_cfg = resolve_llm_config(
+            repo_root / ".env",
+            preferred_backend=args.backend,
+            effort=args.effort,
+        )
+        backend_desc = llm_cfg.model or llm_cfg.cli_path
+        print(f"已選定 AI 後端：{llm_cfg.provider} / {backend_desc}")
 
         downloaded_paths: list[Path] = []
         for att in detail.attachments:
