@@ -64,9 +64,9 @@ uv run python scripts/setup_mcp.py --clients antigravity,chatgpt,claude --yes
 
 雙擊 **`auto_homework.command`**（macOS）或 **`auto_homework.bat`**（Windows）即可一鍵跑完完整流程：
 
-1. **自動準備環境**：自動執行 `uv sync`、首次自動安裝 Playwright Chromium，若還沒設定 `.env` 會直接引導輸入學號與密碼。
+1. **環境檢查與自動準備**：自動執行 `uv sync`、首次自動安裝 Playwright Chromium，並顯示 `[0/6]` 環境檢查（Python、`.env`、Chromium、可用的 AI Agent／API Key、PDF 編譯引擎）。
 2. **自動抓題目與附件**：登入 ee-class → 選擇作業 → 讀取作業說明與附件，接著讓你選擇內容來源：
-   - **`[1]` 交給 AI 自動生成作業（LaTeX → PDF）**：套用 [prompts/homework_latex_system.txt](prompts/homework_latex_system.txt) 固定格式產出 `.tex` 並自動編譯為 A4 `.pdf`。
+   - **`[1]` 交給 AI 自動生成作業（LaTeX → PDF）**：先列出目前偵測到的 AI Agent（`agy`、`claude`、`codex`、`gemini` 與 Gemini／OpenAI API）讓你挑選要用哪一個，再套用 [prompts/homework_latex_system.txt](prompts/homework_latex_system.txt) 固定格式產出 `.tex` 並自動編譯為 A4 `.pdf`。
    - **`[2]` 上傳自己本機的檔案／自訂標題內文**：直接拖入本機檔案（支援多檔與 Finder／檔案總管拖曳），不需要任何 AI API Key 或 Agent CLI。
 3. **終端機直接顯示內容預覽**：不額外彈出視窗打擾，直接把完整易讀內容印在終端機裡。
 4. **明確確認才送出（防誤觸登出）**：等待輸入 `y` 正式繳交、`d` 存成草稿、`o` 用系統檢視器打開檔案查看、或 `n` 取消（空白 Enter 不會誤觸取消），最後安全登出。

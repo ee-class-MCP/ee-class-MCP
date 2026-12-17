@@ -376,3 +376,60 @@ def test_collect_local_submission_handles_files_empty_retry_and_cancel(
     cancel_answers = iter(["", "", "", "q"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(cancel_answers))
     assert pipeline._collect_local_submission(args, None, []) is None
+
+
+def test_list_available_backends_and_pick_ai_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("GEMINI_API_KEY=gem-1\nOPENAI_API_KEY=oa-1\n", encoding="utf-8")
+
+    backends = pipeline.list_available_backends(
+        env_file,
+        environ={},
+        which=lambda name: f"/usr/bin/{name}" if name in ("agy", "codex") else None,
+        effort="low",
+    )
+    assert [cfg.provider for _, cfg in backends] == ["agy", "codex", "gemini", "openai"]
+    assert backends[0][1].effort == "low"
+
+    answers = iter(["", "2", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    chosen_default = pipeline._pick_ai_backend(
+        env_file, environ={}, which=lambda name: "/usr/bin/agy" if name == "agy" else None
+    )
+    assert chosen_default is not None and chosen_default.provider == "agy"
+
+    chosen_second = pipeline._pick_ai_backend(
+        env_file, environ={}, which=lambda name: "/usr/bin/agy" if name == "agy" else None
+    )
+    assert chosen_second is not None and chosen_second.provider == "gemini"
+
+    assert (
+        pipeline._pick_ai_backend(
+            env_file, environ={}, which=lambda name: "/usr/bin/agy" if name == "agy" else None
+        )
+        is None
+    )
+
+    with pytest.raises(ValueError, match="偵測不到任何可用的 AI Agent"):
+        pipeline._pick_ai_backend(None, environ={}, which=lambda _name: None)
+
+
+def test_check_environment_reports_status_fields(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text(
+        "EECLASS_USERNAME=112502000\nEECLASS_PASSWORD=secret\n", encoding="utf-8"
+    )
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / ".playwright_ready").write_text("", encoding="utf-8")
+
+    status = pipeline.check_environment(
+        tmp_path,
+        environ={"PLAYWRIGHT_BROWSERS_PATH": str(tmp_path / "empty-pw")},
+        which=lambda name: "/usr/bin/agy" if name == "agy" else None,
+    )
+    assert status["python_ok"] is True
+    assert status["eeclass_ready"] is True
+    assert status["chromium_ready"] is True
+    assert status["pdf_engine"] == "playwright"
+    assert [cfg.provider for _, cfg in status["backends"]] == ["agy"]

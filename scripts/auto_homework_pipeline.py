@@ -198,12 +198,209 @@ def _ensure_eeclass_env(repo_root: Path) -> None:
     print("  已儲存帳密至 .env。\n")
 
 
+_CLI_DISPLAY_NAMES: dict[ProviderName, str] = {
+    "agy": "Antigravity CLI (agy)",
+    "claude": "Claude Code CLI (claude)",
+    "codex": "OpenAI Codex CLI (codex)",
+    "gemini-cli": "Gemini CLI (gemini)",
+    "gemini": "Google Gemini API",
+    "openai": "OpenAI / 相容 API",
+}
+
+
 def _detect_cli_agent(which: Callable[[str], str | None], effort: str = "") -> LlmConfig | None:
     for provider, executable in _CLI_AGENTS:
         found = which(executable)
         if found:
             return LlmConfig(provider=provider, cli_path=found, effort=effort)
     return None
+
+
+def list_available_backends(
+    env_path: Path | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    effort: str = "",
+) -> list[tuple[str, LlmConfig]]:
+    """Return all detected AI backends (local Agent CLIs and configured API keys)."""
+    merged = _parse_dotenv(env_path)
+    merged.update(os.environ if environ is None else environ)
+
+    def get(name: str) -> str:
+        return merged.get(name, "").strip()
+
+    available: list[tuple[str, LlmConfig]] = []
+    for provider, executable in _CLI_AGENTS:
+        cli_path = which(executable)
+        if cli_path:
+            label = f"{_CLI_DISPLAY_NAMES[provider]} -> {cli_path}"
+            available.append(
+                (label, LlmConfig(provider=provider, cli_path=cli_path, effort=effort))
+            )
+
+    gemini_key = get("GEMINI_API_KEY")
+    openai_key = get("OPENAI_API_KEY")
+    generic_key = get("LLM_API_KEY")
+    base_url = get("LLM_BASE_URL")
+    model = get("LLM_MODEL")
+
+    if gemini_key or ("generativelanguage" in base_url and generic_key):
+        api_key = gemini_key or generic_key
+        resolved_model = model or _DEFAULT_GEMINI_MODEL
+        available.append(
+            (
+                f"{_CLI_DISPLAY_NAMES['gemini']} ({resolved_model})",
+                LlmConfig(
+                    provider="gemini",
+                    api_key=api_key,
+                    model=resolved_model,
+                    base_url=base_url or "https://generativelanguage.googleapis.com/v1beta",
+                ),
+            )
+        )
+
+    if openai_key or (generic_key and "generativelanguage" not in base_url):
+        api_key = openai_key or generic_key
+        resolved_model = model or _DEFAULT_OPENAI_MODEL
+        available.append(
+            (
+                f"{_CLI_DISPLAY_NAMES['openai']} ({resolved_model})",
+                LlmConfig(
+                    provider="openai",
+                    api_key=api_key,
+                    model=resolved_model,
+                    base_url=base_url or _DEFAULT_OPENAI_BASE_URL,
+                ),
+            )
+        )
+
+    return available
+
+
+def _playwright_cache_dir(
+    *, platform: str | None = None, environ: Mapping[str, str] | None = None
+) -> Path:
+    env = os.environ if environ is None else environ
+    custom = env.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
+    if custom and custom != "0":
+        return Path(custom).expanduser()
+    plat = platform or sys.platform
+    home = Path.home()
+    if plat == "darwin":
+        return home / "Library" / "Caches" / "ms-playwright"
+    if plat == "win32":
+        local_app = env.get("LOCALAPPDATA")
+        base = Path(local_app) if local_app else home / "AppData" / "Local"
+        return base / "ms-playwright"
+    return home / ".cache" / "ms-playwright"
+
+
+def _check_playwright_chromium(
+    repo_root: Path,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    cache_dir = _playwright_cache_dir(platform=platform, environ=environ)
+    if cache_dir.is_dir() and any(
+        p.is_dir() and p.name.startswith(("chromium-", "chromium_headless_shell-"))
+        for p in cache_dir.iterdir()
+    ):
+        return True
+    return (repo_root / ".venv" / ".playwright_ready").is_file()
+
+
+def check_environment(
+    repo_root: Path,
+    *,
+    environ: Mapping[str, str] | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+) -> dict[str, object]:
+    """Check runtime prerequisites and print a clear ``[0/6]`` startup summary."""
+    env_map = os.environ if environ is None else environ
+    env_path = repo_root / ".env"
+    dotenv_vals = _parse_dotenv(env_path)
+    username = (env_map.get("EECLASS_USERNAME") or dotenv_vals.get("EECLASS_USERNAME", "")).strip()
+    password = env_map.get("EECLASS_PASSWORD") or dotenv_vals.get("EECLASS_PASSWORD", "")
+    eeclass_ready = (
+        username not in _PLACEHOLDER_USERNAMES and password not in _PLACEHOLDER_PASSWORDS
+    )
+
+    python_ok = sys.version_info >= (3, 14)
+    chromium_ready = _check_playwright_chromium(repo_root, environ=env_map)
+    backends = list_available_backends(env_path, environ=env_map, which=which)
+    pdf_compiler = next((c for c in _LATEX_COMPILERS if which(c)), None)
+    pdf_engine = pdf_compiler or ("playwright" if chromium_ready else "missing")
+
+    print("[0/6] 環境檢查：")
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    print(f"  {'✅' if python_ok else '❌'} Python：{py_ver}（需求 >= 3.14）")
+    env_msg = "已設定" if eeclass_ready else "尚未設定"
+    print(f"  {'✅' if eeclass_ready else '❌'} .env 登入帳密：{env_msg}")
+    print(
+        f"  {'✅' if chromium_ready else '⚠️'} Playwright Chromium："
+        f"{'已安裝' if chromium_ready else '未偵測到（請執行 uv run playwright install chromium）'}"
+    )
+    if backends:
+        names = "、".join(_CLI_DISPLAY_NAMES[cfg.provider] for _, cfg in backends)
+        print(f"  ✅ 可用 AI Agent / API：{names}")
+    else:
+        print("  ⚠️ 可用 AI Agent / API：未偵測到（僅可使用 [2] 上傳本機檔案）")
+    pdf_desc = f"本機 {pdf_compiler}" if pdf_compiler else "內建 Playwright Chromium 轉檔"
+    print(f"  {'✅' if pdf_engine != 'missing' else '⚠️'} PDF 轉檔引擎：{pdf_desc}\n")
+
+    return {
+        "python_ok": python_ok,
+        "eeclass_ready": eeclass_ready,
+        "chromium_ready": chromium_ready,
+        "backends": backends,
+        "pdf_engine": pdf_engine,
+    }
+
+
+def _pick_ai_backend(
+    env_path: Path | None,
+    *,
+    effort: str = "",
+    environ: Mapping[str, str] | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+) -> LlmConfig | None:
+    backends = list_available_backends(env_path, environ=environ, which=which, effort=effort)
+    if not backends:
+        raise ValueError(
+            "偵測不到任何可用的 AI Agent 或 API Key；"
+            "請安裝 agy / claude / codex / gemini CLI，或在 .env 填入 "
+            "GEMINI_API_KEY / OPENAI_API_KEY（若要上傳自己的檔案請改選 [2]）。"
+        )
+
+    detected_providers = {cfg.provider for _, cfg in backends}
+    missing = [
+        _CLI_DISPLAY_NAMES[name]
+        for name in ("agy", "claude", "codex", "gemini-cli", "gemini", "openai")
+        if name not in detected_providers
+    ]
+
+    print("\n請選擇要使用的 AI Agent / 模型後端：")
+    for idx, (label, _cfg) in enumerate(backends, start=1):
+        suffix = "（預設）" if idx == 1 else ""
+        print(f"  [{idx}] {label}{suffix}")
+    if missing:
+        print(f"  （未偵測到：{'、'.join(missing)}）")
+    print("  [q] 取消並登出")
+
+    while True:
+        try:
+            ans = input(f"請選擇 [1-{len(backends)}/q]（直接按 Enter 選 [1]）：").strip().lower()
+        except EOFError:
+            return None
+        if ans == "":
+            return backends[0][1]
+        if ans in ("q", "n"):
+            return None
+        if ans.isdigit() and 1 <= int(ans) <= len(backends):
+            return backends[int(ans) - 1][1]
+        print(f"請輸入 1 到 {len(backends)} 之間的數字，或輸入 q 離開。")
 
 
 def resolve_llm_config(
@@ -1320,12 +1517,15 @@ async def run_pipeline(args: argparse.Namespace) -> int:
     repo_root = Path(__file__).resolve().parent.parent
     try:
         _ensure_eeclass_env(repo_root)
+        env_status = check_environment(repo_root)
+        if not env_status["python_ok"] or not env_status["eeclass_ready"]:
+            return 1
         settings = _load_eeclass_settings(args.show_browser)
     except ValueError as exc:
         print(f"設定不完整：{exc}")
         return 1
 
-    print("[1/6] 已載入登入設定，正在登入 ee-class...")
+    print("[1/6] 正在登入 ee-class...")
     client = HttpxEeClassClient(settings, PlaywrightAuthProvider(settings))
     logged_in = False
 
@@ -1417,11 +1617,18 @@ async def run_pipeline(args: argparse.Namespace) -> int:
             return 0
 
         system_prompt = load_system_prompt(Path(args.system_prompt) if args.system_prompt else None)
-        llm_cfg = resolve_llm_config(
-            repo_root / ".env",
-            preferred_backend=args.backend,
-            effort=args.effort,
-        )
+        if args.backend != "auto" or args.auto_submit:
+            llm_cfg = resolve_llm_config(
+                repo_root / ".env",
+                preferred_backend=args.backend,
+                effort=args.effort,
+            )
+        else:
+            picked_cfg = _pick_ai_backend(repo_root / ".env", effort=args.effort)
+            if picked_cfg is None:
+                print("已取消，準備登出。")
+                return 0
+            llm_cfg = picked_cfg
         backend_desc = llm_cfg.model or llm_cfg.cli_path
         print(f"已選定 AI 後端：{llm_cfg.provider} / {backend_desc}")
 
