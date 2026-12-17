@@ -175,3 +175,26 @@ def test_select_targets_supports_chatgpt_alias_and_all(tmp_path: Path) -> None:
 
     everything = setup_mcp._select_targets(all_targets, "all", assume_yes=True)
     assert len(everything) == 8
+
+
+def test_detect_client_targets_windows_and_linux_paths(tmp_path: Path) -> None:
+    roaming = tmp_path / "AppData" / "Roaming"
+    win_targets = {
+        t.key: t
+        for t in setup_mcp.detect_client_targets(home=tmp_path, platform="win32", appdata=roaming)
+    }
+    assert win_targets["claude"].config_path == roaming / "Claude" / "claude_desktop_config.json"
+    assert win_targets["vscode"].config_path == roaming / "Code" / "User" / "mcp.json"
+    assert win_targets["codex"].config_path == tmp_path / ".codex" / "config.toml"
+    assert win_targets["codex"].detect_paths == (tmp_path / ".codex",)
+
+    linux_targets = {
+        t.key: t for t in setup_mcp.detect_client_targets(home=tmp_path, platform="linux")
+    }
+    assert (
+        linux_targets["claude"].config_path
+        == tmp_path / ".config" / "Claude" / "claude_desktop_config.json"
+    )
+    assert (
+        linux_targets["vscode"].config_path == tmp_path / ".config" / "Code" / "User" / "mcp.json"
+    )

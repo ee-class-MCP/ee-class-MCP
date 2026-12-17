@@ -16,6 +16,7 @@ Usage:
 import argparse
 import asyncio
 import json
+import os
 import shlex
 import tempfile
 from dataclasses import dataclass
@@ -169,8 +170,11 @@ def _resolve_existing_file(raw_path: str) -> Path:
 def _parse_file_paths(raw: str) -> list[Path]:
     if not raw.strip():
         return []
-    tokens = shlex.split(raw)
-    return [_resolve_existing_file(token) for token in tokens]
+    if os.name == "nt":
+        tokens = [token.strip("\"'") for token in shlex.split(raw, posix=False)]
+    else:
+        tokens = shlex.split(raw)
+    return [_resolve_existing_file(token) for token in tokens if token]
 
 
 def _read_text_file(raw_path: str) -> str:

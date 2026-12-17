@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,11 +53,32 @@ class ClientTarget:
         return self.config_path.exists() or any(path.exists() for path in self.detect_paths)
 
 
-def detect_client_targets(home: Path | None = None) -> list[ClientTarget]:
+def detect_client_targets(
+    home: Path | None = None,
+    *,
+    platform: str | None = None,
+    appdata: Path | None = None,
+) -> list[ClientTarget]:
     """Return supported MCP client targets rooted under ``home``."""
     base = home or Path.home()
+    plat = platform or sys.platform
+    if plat == "win32":
+        roaming = appdata or (
+            Path(os.environ["APPDATA"])
+            if os.environ.get("APPDATA")
+            else base / "AppData" / "Roaming"
+        )
+        claude_dir = roaming / "Claude"
+        vscode_dir = roaming / "Code" / "User"
+    elif plat == "darwin":
+        claude_dir = base / "Library" / "Application Support" / "Claude"
+        vscode_dir = base / "Library" / "Application Support" / "Code" / "User"
+    else:
+        claude_dir = base / ".config" / "Claude"
+        vscode_dir = base / ".config" / "Code" / "User"
+
     codex_detect: tuple[Path, ...] = (base / ".codex",)
-    if home is None:
+    if home is None and plat == "darwin":
         codex_detect = (base / ".codex", Path("/Applications/ChatGPT.app"))
 
     return [
@@ -82,10 +104,8 @@ def detect_client_targets(home: Path | None = None) -> list[ClientTarget]:
         ClientTarget(
             key="claude",
             label="Claude Desktop",
-            config_path=(
-                base / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
-            ),
-            detect_paths=(base / "Library" / "Application Support" / "Claude",),
+            config_path=claude_dir / "claude_desktop_config.json",
+            detect_paths=(claude_dir,),
         ),
         ClientTarget(
             key="claude-code",
@@ -108,8 +128,8 @@ def detect_client_targets(home: Path | None = None) -> list[ClientTarget]:
         ClientTarget(
             key="vscode",
             label="VS Code (GitHub Copilot)",
-            config_path=base / "Library" / "Application Support" / "Code" / "User" / "mcp.json",
-            detect_paths=(base / "Library" / "Application Support" / "Code" / "User",),
+            config_path=vscode_dir / "mcp.json",
+            detect_paths=(vscode_dir,),
             servers_key="servers",
             include_type_stdio=True,
         ),
