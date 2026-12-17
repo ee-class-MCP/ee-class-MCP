@@ -4,8 +4,9 @@
 
 | 用途 | macOS 雙擊執行 | Windows 雙擊執行 | 說明 |
 | --- | --- | --- | --- |
-| **一鍵接上外部 AI Agent**（推薦） | `../setup_mcp.command` | `..\setup_mcp.bat` | 自動安裝套件與 Chromium、設定 `.env` 帳密，並將 `eeclass-mcp` 寫入 AI Agent 的 MCP 設定檔 |
-| **本機直接操作作業流程** | `../start.command` | `..\start.bat` | 不經外部模型，直接登入 → 列出作業 → 選本機檔案／輸入內容 → 存草稿／繳交／收回 → 登出 |
+| **一鍵接上外部 AI Agent**（免 API Key） | `../setup_mcp.command` | `..\setup_mcp.bat` | 自動安裝套件與 Chromium、設定 `.env` 帳密，並將 `eeclass-mcp` 寫入 AI Agent 的 MCP 設定檔 |
+| **AI 一鍵寫作業並繳交 Pipeline** | `../auto_homework.command` | `..\auto_homework.bat` | 雙擊直接跑：登入 → 抓作業與附件 → 呼叫 Gemini/OpenAI 生成答案 → 確認後正式繳交 → 登出 |
+| **本機直接操作作業流程** | `../start.command` | `..\start.bat` | 不經 AI，直接登入 → 列出作業 → 選本機檔案／輸入內容 → 存草稿／繳交／收回 → 登出 |
 
 ---
 
@@ -55,9 +56,35 @@ uv run python scripts/setup_mcp.py --clients antigravity,chatgpt,claude --yes
 
 > 「幫我用 eeclass-mcp 查這學期還沒交的作業，抓題目說明和附件下來讀完，寫好後先存成草稿給我看。」
 
+專案也內建 Agent Pipeline Skill（`.agents/skills/eeclass-homework-pipeline/SKILL.md`），支援的 AI Agent 會依序執行「確認登入 → 查作業 → `get_assignment_detail` → `download_attachment` → 作答驗證 → 預覽確認 → `submit_assignment` / `save_assignment_draft`」標準流程。
+
 ---
 
-## 方式二：本機直接操作作業流程（`start` / `run_submission_flow.py`）
+## 方式二：AI 一鍵寫作業並繳交 Pipeline（`auto_homework` / `auto_homework_pipeline.py`）
+
+不開外部 AI Agent 軟體，雙擊就跑完整條龍：**登入 → 抓題目與附件 → 呼叫 Gemini / OpenAI API 生成作業 → 預覽按 `y` 確認繳交（或 `d` 存草稿）→ 登出**。
+
+1. 在 `.env` 補上一組 API Key（二選一即可）：
+   - Google Gemini：`GEMINI_API_KEY=...`（支援原生讀取 `.pdf` / `.png` / `.jpg` 及 `.docx` / 程式碼／純文字附件）
+   - OpenAI 或相容 API：`OPENAI_API_KEY=...`（可用 `LLM_BASE_URL` 與 `LLM_MODEL` 自訂端點與模型）
+2. 雙擊 **`auto_homework.command`**（macOS）或 **`auto_homework.bat`**（Windows）。
+
+### 常用參數（`scripts/auto_homework_pipeline.py`）
+
+```bash
+# 只讓 AI 生成內容並印出預覽，不寫入 ee-class
+uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --dry-run
+
+# 指定額外作答要求，並先存成草稿
+uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --instruction "用繁體中文作答並附 Python 程式碼" --draft-only
+
+# 完全自動化：不詢問確認直接正式繳交
+uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --auto-submit
+```
+
+---
+
+## 方式三：本機直接操作作業流程（`start` / `run_submission_flow.py`）
 
 如果只想不開瀏覽器、不經外部模型，直接在本機完成 **登入 → 查詢作業 → 上傳檔案／寫標題內文 → 存草稿／繳交／收回 → 登出**：
 
