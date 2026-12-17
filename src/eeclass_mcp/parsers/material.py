@@ -12,14 +12,14 @@ parsed here.
 import logging
 import re
 from datetime import datetime, timedelta
-from urllib.parse import parse_qsl, urljoin, urlparse
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
 from eeclass_mcp.models.attachment import Attachment
 from eeclass_mcp.models.material import MaterialItem, MaterialSource, MaterialType
 
-from ._html import CREDENTIAL_PARAMS, html_to_markdown
+from ._html import has_credential, html_to_markdown
 from ._time import TAIPEI, parse_ee_datetime
 from .assignment import DEFAULT_BASE_URL
 
@@ -42,20 +42,24 @@ def _text(el: Tag | None) -> str | None:
     return text or None
 
 
-def _has_credential(url: str) -> bool:
-    return any(k.lower() in CREDENTIAL_PARAMS for k, _ in parse_qsl(urlparse(url).query))
-
-
-def _safe_url(href: str | None, base_url: str, fallback: str | None = None) -> str | None:
-    """Absolute URL for ``href``, or ``fallback`` when the link carries a credential."""
-    if not href or href.startswith(("#", "javascript:")):
+def _safe_url(href: str | None, base_url: str, fallback: str) -> str:
+    """Absolute HTTP(S) URL for ``href``, or ``fallback`` when invalid or credentialed."""
+    cleaned = (href or "").strip()
+    if not cleaned or cleaned.startswith("#") or cleaned.lower().startswith("javascript:"):
         return fallback
-    url = urljoin(base_url.rstrip("/") + "/", href)
-    return fallback if _has_credential(url) else url
+    base = (base_url or DEFAULT_BASE_URL).rstrip("/") + "/"
+    try:
+        url = urljoin(base, cleaned)
+        parts = urlsplit(url)
+    except ValueError:
+        return fallback
+    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+        return fallback
+    return fallback if has_credential(url) else url
 
 
 def _material_page(base_url: str, material_id: str) -> str:
-    return f"{base_url.rstrip('/')}/media/doc/{material_id}"
+    return f"{(base_url or DEFAULT_BASE_URL).rstrip('/')}/media/doc/{material_id}"
 
 
 def _lenient_datetime(text: str | None, now: datetime | None) -> datetime | None:
@@ -102,7 +106,10 @@ def _type_from_icon(row: Tag) -> MaterialType:
     downloadable file), ``fa-file-alt`` (text page). Inferred ("推測", not in any fixture):
     a ``youtube`` icon is a YouTube video; other ``fa-file-*`` icons (pdf, word, ...) are files.
     """
-    icon = row.select_one("span.fs-iconfont, span.font-icon")
+    # Completed items put a checkmark icon before the node label; prefer the label's own type icon.
+    icon = row.select_one(".xtree-node-label .icon span.font-icon") or row.select_one(
+        "span.fs-iconfont, span.font-icon"
+    )
     raw = icon.get("class") if icon else None
     classes = [raw] if isinstance(raw, str) else list(raw or [])
     joined = " ".join(classes)
@@ -168,8 +175,8 @@ def _parse_attachments(soup: BeautifulSoup, base_url: str, page_url: str) -> lis
         size_el = link.select_one(".fs-hint")
         size = _text(size_el)
         if size and size.startswith("(") and size.endswith(")"):
-            size = size[1:-1]
-        filename = _text(link.select_one("span.text"))
+            size = size[1:-1].strip() or None
+        filename = _text(link.select_one("span.text")) or _text(link)
         if filename and size_el is not None:
             filename = filename.removesuffix(_text(size_el) or "").strip()
         if not filename:
@@ -182,11 +189,23 @@ def _parse_attachments(soup: BeautifulSoup, base_url: str, page_url: str) -> lis
             Attachment(
                 id=m.group(1) if m else None,
                 filename=filename,
-                download_url=download_url,  # type: ignore[arg-type]
+                download_url=download_url,
                 file_size=size,
             )
         )
     return attachments
+
+
+def _detail_published_at(soup: BeautifulSoup, now: datetime | None) -> datetime | None:
+    """Prefer the exact publish timestamp in ``#doc-tabs-detail``; fall back to updated hint."""
+    for dt in soup.select(".mod_media-detail dl dt"):
+        if _text(dt) == "發布時間":
+            dd = dt.find_next_sibling("dd")
+            if dd is not None and (parsed := _lenient_datetime(_text(dd), now)) is not None:
+                return parsed
+    hint = _text(soup.select_one(".mod_media-docTitle .ext2.fs-hint"))
+    updated = _UPDATED.search(hint) if hint else None
+    return _lenient_datetime(updated.group(1), now) if updated else None
 
 
 def parse_material_detail(
@@ -211,27 +230,25 @@ def parse_material_detail(
     page_url = _material_page(base_url, material_id)
 
     # The sidebar tree lists this page with its type icon (推測: the same icon set as the list).
-    node = soup.select_one(f"li.xtree-node[data-id='{material_id}']")
+    node = soup.find("li", class_="xtree-node", attrs={"data-id": material_id})
+    if node is None:
+        doc_link = soup.find("a", href=f"/media/doc/{material_id}")
+        node = doc_link.find_parent("li", class_="xtree-node") if doc_link else None
     material_type = _type_from_icon(node) if node is not None else MaterialType.PAGE
 
     body = soup.select_one(".mod_mediaDoc-show .fs-block-body")
     content = html_to_markdown(body, base_url) if body is not None else None
 
     attachments = _parse_attachments(soup, base_url, page_url)
-    # 推測: for a FILE material the uploaded file is the main file (first attachment).
-    main_file = attachments[0] if material_type is MaterialType.FILE and attachments else None
-
-    hint = _text(soup.select_one(".mod_media-docTitle .ext2.fs-hint"))
-    updated = _UPDATED.search(hint) if hint else None
 
     return MaterialItem(
         id=material_id,
         title=title,
         type=material_type,
         source=MaterialSource.MATERIAL,
-        published_at=_lenient_datetime(updated.group(1), now) if updated else None,
+        published_at=_detail_published_at(soup, now),
         url=page_url,
         content=content,
         attachments=attachments,
-        main_file=main_file,
+        main_file=None,
     )

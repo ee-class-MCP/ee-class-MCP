@@ -20,7 +20,9 @@ async def get_course_announcements(ctx: Context, course_id: int) -> list[Announc
     app = get_app_context(ctx)
     # TODO(mcp-team): Confirm the exact ee-class course announcements path.
     html = await app.client.get_html(f"/course/bulletin/{course_id}")
-    announcements = parse_announcements(html, base_url=app.settings.base_url)
+    announcements = parse_announcements(
+        html, course_id=str(course_id), base_url=app.settings.base_url
+    )
 
     logger.debug("Parsed %d announcements for course %d.", len(announcements), course_id)
     return announcements

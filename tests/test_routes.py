@@ -48,7 +48,9 @@ class FakeAuth:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def login(self) -> dict[str, str]:
+    async def login(
+        self, username: str | None = None, password: str | None = None
+    ) -> dict[str, str]:
         self.calls += 1
         return {"PHPSESSID": "x"}
 

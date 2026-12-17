@@ -74,7 +74,7 @@ def test_detail_page():
     assert item.content is None
     assert item.main_file is None
     assert str(item.url) == f"{BASE}/media/doc/257408"
-    assert item.published_at == datetime(2026, 11, 23, tzinfo=TAIPEI)
+    assert item.published_at == datetime(2026, 11, 23, 13, 53, 1, tzinfo=TAIPEI)
     assert [(a.id, a.filename, str(a.download_url), a.file_size) for a in item.attachments] == [
         ("2793904", "7.pdf", f"{BASE}/filedownload/2793904", "1.5 MB"),
         ("2793905", "8.pdf", f"{BASE}/filedownload/2793905", "1.7 MB"),
@@ -162,8 +162,8 @@ def test_detail_content_and_file_type():
     assert item.content == "Line 1\n\nLine 2"
     assert item.type == MaterialType.FILE
     assert item.published_at == datetime(2026, 10, 5, 9, 0, tzinfo=TAIPEI)
-    assert item.main_file is not None
-    assert item.main_file.filename == "m.pdf"
+    assert item.main_file is None
+    assert item.attachments[0].filename == "m.pdf"
 
 
 @pytest.mark.parametrize(
@@ -241,3 +241,46 @@ def test_detail_content_is_markdown_without_credentials():
     assert item.content == (
         "請看 **第一章** 的[講義](https://ncueeclass.ncu.edu.tw/media/doc/1)\n\n第二段"
     )
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "/x/get?a=1;auth=SECRET",
+        "/x/get#auth=SECRET",
+        "/x/get?u=%2Fx%3Fauth%3DSECRET",
+        "  JAVASCRIPT:void(0)",
+        "http://[bad",
+    ],
+)
+def test_unsafe_attachment_href_falls_back_to_material_page(href: str):
+    html = f"""<div class='mod_media-docTitle'><h2><div class='title'>T</div></h2></div>
+<div class='mod_media-attachList'><ul><li><div class='text'>
+<a href='{href}'>a.pdf <span class='fs-hint'>()</span></a></div></li></ul></div>"""
+    item = parse_material_detail(html, "5", base_url="")
+    assert str(item.attachments[0].download_url) == f"{BASE}/media/doc/5"
+    assert item.attachments[0].file_size is None
+    assert "SECRET" not in item.model_dump_json()
+
+
+def test_empty_base_url_falls_back_to_default():
+    items = parse_materials(_list_html(_row("far fa-file-alt")), base_url="", now=NOW)
+    assert str(items[0].url) == f"{BASE}/media/doc/9"
+
+
+def test_detail_completed_checkmark_does_not_hide_slides_icon():
+    html = """<div class='mod_media-docTitle'><h2><div class='title'>Slides</div></h2></div>
+<ol><li class='xtree-node' data-id='7'>
+  <span class='font-icon fs-text-success item-pass fa fa-check-circle'></span>
+  <div class='xtree-node-label'>
+    <span class='icon'><span class='font-icon far fa-file-powerpoint'></span></span>
+  </div>
+</li></ol>"""
+    item = parse_material_detail(html, "7")
+    assert item.type == MaterialType.SLIDES
+
+
+def test_detail_material_id_with_quotes_does_not_fail_selector():
+    html = "<div class='mod_media-docTitle'><h2><div class='title'>T</div></h2></div>"
+    item = parse_material_detail(html, "7'x")
+    assert item.type == MaterialType.PAGE
