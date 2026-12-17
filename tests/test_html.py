@@ -1,7 +1,7 @@
 import pytest
 from bs4 import BeautifulSoup
 
-from eeclass_mcp.parsers._html import html_to_markdown
+from eeclass_mcp.parsers._html import has_credential, html_to_markdown
 
 BASE = "https://ncueeclass.ncu.edu.tw"
 
@@ -85,3 +85,19 @@ def test_malformed_urls_keep_text_instead_of_failing():
 
 def test_comment_with_credential_stays_hidden():
     assert _md("<p>a<!-- /m?auth=S --></p>") == "a"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (f"{BASE}/filedownload/1", False),
+        (f"{BASE}/filedownload/1?author=me&oauth=1", False),
+        (f"{BASE}/filedownload/1?ajaxAuth=", True),
+        (f"{BASE}/filedownload/1?a=1;auth=SECRET", True),
+        (f"{BASE}/filedownload/1#auth=SECRET", True),
+        (f"{BASE}/filedownload/1?u=%2Fx%3Fauth%3DSECRET", True),
+        ("http://[bad", True),
+    ],
+)
+def test_has_credential(url: str, expected: bool):
+    assert has_credential(url) is expected

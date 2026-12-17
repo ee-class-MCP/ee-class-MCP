@@ -25,6 +25,21 @@ def _strip_credentials(text: str) -> str:
     return _CREDENTIALS_IN_TEXT.sub(lambda m: m[1] if m[2] else "", text)
 
 
+def has_credential(url: str) -> bool:
+    """Return True when `url` carries a credential parameter or cannot be parsed safely."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return True
+    for k, v in parse_qsl(parts.query, keep_blank_values=True):
+        if k.lower() in CREDENTIAL_PARAMS or _CREDENTIALS_IN_TEXT.search(v):
+            return True
+    return bool(
+        (parts.query and _CREDENTIALS_IN_TEXT.search(f"?{parts.query}"))
+        or (parts.fragment and _CREDENTIALS_IN_TEXT.search(f"#{parts.fragment}"))
+    )
+
+
 def _clean_url(value: str, base_url: str) -> str | None:
     """Absolute URL without `CREDENTIAL_PARAMS`; `None` when `value` is not a valid URL.
 

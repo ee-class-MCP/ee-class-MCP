@@ -1095,3 +1095,26 @@ async def test_attach_report_form_ignores_decoy_edit_link_in_content(page: Page)
     await page.goto(f"{BASE}/homework/report/1/")
     form = await attach_report_form(page, "編輯", timeout_ms=3000)
     assert (await form.read()).title == "使用者01_BA3"
+
+
+async def test_attach_report_form_raises_immediately_on_alert(page: Page) -> None:
+    html = """<html><body>
+<div class="app-homework_report-xbox_title"><div class="fs-tools">
+<a href="#" onclick="alert('作業已截止'); return false;"><span class="text">編輯</span></a>
+</div></div>
+</body></html>"""
+
+    async def handle(route: Route) -> None:
+        await route.fulfill(body=html, content_type="text/html; charset=utf-8")
+
+    await page.route(f"{BASE}/**", handle)
+    await page.goto(f"{BASE}/homework/report/1/")
+    with pytest.raises(EeClassClientError, match="作業已截止"):
+        await attach_report_form(page, "編輯", timeout_ms=5000)
+
+
+async def test_unexpected_confirm_during_save_is_dismissed_and_reported(page: Page) -> None:
+    await serve(page, "confirm('非預期視窗')")
+    form = await attach_report_form(page, "編輯", timeout_ms=3000)
+    with pytest.raises(EeClassClientError, match="非預期視窗"):
+        await form.save()

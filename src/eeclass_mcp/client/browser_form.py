@@ -44,6 +44,7 @@ _REPORT_BUTTONS = (
     ".app-homework_report-xbox_alert button:visible, "
     ".app-homework_report-xbox_title .fs-tools a:visible"
 )
+_DELETE_ATTACHMENT_CONFIRM = re.compile(r"^確定要刪除\s*.+\s*嗎[？?]$")
 
 # The page checks the editor through fmc.getEditor; the textarea is the fallback without fmc.
 _READ_CONTENT = """() => {
@@ -79,12 +80,17 @@ class BrowserReportForm:
         self._upload_timeout_ms = upload_timeout_ms
         self._alerts: list[str] = []
         self._navigated: list[str] = []
+        self._expecting_delete_confirm = False
         page.on("dialog", self._on_dialog)
         page.on("framenavigated", self._on_navigated)
 
     async def _on_dialog(self, dialog: Dialog) -> None:
-        # Deleting an attachment may ask for confirmation; any alert means the page refused.
-        if dialog.type == "confirm":
+        # Only deleting an attachment expects a confirmation dialog; dismiss anything else.
+        if (
+            dialog.type == "confirm"
+            and self._expecting_delete_confirm
+            and _DELETE_ATTACHMENT_CONFIRM.match(dialog.message.strip())
+        ):
             await dialog.accept()
             return
         self._alerts.append(dialog.message)
@@ -168,11 +174,17 @@ class BrowserReportForm:
     async def delete(self, attachment_ids: list[str]) -> None:
         if "" in attachment_ids:
             raise EeClassClientError("An existing attachment has no delete button")
-        for attachment_id in attachment_ids:
-            remaining = len(await self._attachments()) - 1
-            # The id comes from the page, so it is quoted rather than pasted into the selector.
-            await self._frame.click(f"[data-role='delete'][data-id={json.dumps(attachment_id)}]")
-            await self._wait_for_count(remaining, self._timeout_ms, "delete")
+        self._expecting_delete_confirm = True
+        try:
+            for attachment_id in attachment_ids:
+                remaining = len(await self._attachments()) - 1
+                # The id comes from the page, so it is quoted rather than pasted into the selector.
+                await self._frame.click(
+                    f"[data-role='delete'][data-id={json.dumps(attachment_id)}]"
+                )
+                await self._wait_for_count(remaining, self._timeout_ms, "delete")
+        finally:
+            self._expecting_delete_confirm = False
 
     async def _wait_for_count(self, count: int, timeout_ms: float, step: str) -> None:
         deadline = time.monotonic() + timeout_ms / 1000
@@ -219,19 +231,43 @@ async def attach_report_form(
     ``upload_timeout_ms`` of ``None`` sizes the upload wait by the files (``upload_timeout_ms``).
     """
     label = re.compile(rf"^\s*{re.escape(button)}\s*$")
+    alerts: list[str] = []
+
+    async def on_dialog(dialog: Dialog) -> None:
+        alerts.append(dialog.message)
+        with suppress(PlaywrightError):
+            await dialog.dismiss()
+
+    page.on("dialog", on_dialog)
     try:
-        await page.locator(_FORM_OPEN_BUTTONS, has_text=label).first.click(timeout=timeout_ms)
-        deadline = time.monotonic() + timeout_ms / 1000
-        while not (frames := [f for f in page.frames if _url_path(f.url).startswith(_EDIT_PATH)]):
-            if time.monotonic() > deadline:
-                raise EeClassClientError(f"Pressing {button!r} did not open the report form")
-            await asyncio.sleep(_POLL_SECONDS)
-        frame = frames[0]
-        await frame.wait_for_selector(_FORM, timeout=timeout_ms)
-        # The existing attachments are fetched by the page after it loads.
-        await page.wait_for_load_state("networkidle", timeout=timeout_ms)
-    except PlaywrightError as error:
-        raise EeClassClientError(f"Could not open the report form: {error}") from error
+        try:
+            await page.locator(_FORM_OPEN_BUTTONS, has_text=label).first.click(timeout=timeout_ms)
+            deadline = time.monotonic() + timeout_ms / 1000
+            while True:
+                if alerts:
+                    raise EeClassClientError(f"ee-class refused {button!r}: {' / '.join(alerts)}")
+                if _url_path(page.url).lower().startswith(_LOGIN_PATH):
+                    raise SessionExpiredError(
+                        "ee-class asked to log in again while opening the form"
+                    )
+                frames = [f for f in page.frames if _url_path(f.url).startswith(_EDIT_PATH)]
+                if frames:
+                    break
+                if time.monotonic() > deadline:
+                    raise EeClassClientError(f"Pressing {button!r} did not open the report form")
+                await asyncio.sleep(_POLL_SECONDS)
+            frame = frames[0]
+            await frame.wait_for_selector(_FORM, timeout=timeout_ms)
+            # The existing attachments are fetched by the page after it loads.
+            await page.wait_for_load_state("networkidle", timeout=timeout_ms)
+            if alerts:
+                raise EeClassClientError(f"ee-class refused {button!r}: {' / '.join(alerts)}")
+            if _url_path(page.url).lower().startswith(_LOGIN_PATH):
+                raise SessionExpiredError("ee-class asked to log in again while opening the form")
+        except PlaywrightError as error:
+            raise EeClassClientError(f"Could not open the report form: {error}") from error
+    finally:
+        page.remove_listener("dialog", on_dialog)
     return BrowserReportForm(page, frame, timeout_ms, upload_timeout_ms)
 
 
