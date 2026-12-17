@@ -40,10 +40,26 @@ class FakeClient:
     async def download_file(self, url_or_path, filename=None):
         raise NotImplementedError
 
-    async def save_assignment_draft(self, assignment_id, **kwargs):
+    async def save_assignment_draft(
+        self,
+        assignment_id,
+        *,
+        title=None,
+        content=None,
+        file_paths=None,
+        existing_attachment_policy=None,
+    ):
         raise NotImplementedError
 
-    async def submit_assignment(self, assignment_id, **kwargs):
+    async def submit_assignment(
+        self,
+        assignment_id,
+        *,
+        title=None,
+        content=None,
+        file_paths=None,
+        existing_attachment_policy=None,
+    ):
         raise NotImplementedError
 
     async def withdraw_assignment(self, assignment_id):
@@ -60,7 +76,9 @@ class FakeAuth:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def login(self) -> dict[str, str]:
+    async def login(
+        self, username: str | None = None, password: str | None = None
+    ) -> dict[str, str]:
         self.calls += 1
         return {"PHPSESSID": "x"}
 
