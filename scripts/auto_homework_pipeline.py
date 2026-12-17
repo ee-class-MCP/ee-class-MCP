@@ -5,14 +5,15 @@ One-click flow:
      ``agy``, ``claude``, ``codex``, ``gemini``).
   2. Log in to ee-class and let the user pick an assignment (or use ``--assignment-id``).
   3. Read full assignment prompt and download attachments.
-  4. Generate homework content / attachment via the resolved AI backend.
-  5. Save generated files locally and automatically open them for user review/editing.
-  6. Ask confirmation (``y`` submit, ``d`` draft, ``n`` cancel), re-read any user edits,
-     submit to ee-class, and log out.
+  4. Apply editable LaTeX system prompt (``scripts/prompts/homework_latex_system.txt``),
+     generate LaTeX output, save ``.tex``, and compile to A4 ``.pdf``.
+  5. Print full readable homework content directly in the terminal (no surprise pop-up).
+  6. Wait for user confirmation (``y`` submit PDF, ``d`` save draft, ``o`` open PDF, ``n`` cancel),
+     then submit and log out.
 
 Usage:
     uv run python scripts/auto_homework_pipeline.py
-    uv run python scripts/auto_homework_pipeline.py --backend agy --assignment-id 77249
+    uv run python scripts/auto_homework_pipeline.py --backend agy --effort medium
     uv run python scripts/auto_homework_pipeline.py --assignment-id 77249 --dry-run
     uv run python scripts/auto_homework_pipeline.py --assignment-id 77249 --auto-submit
 """
@@ -22,6 +23,7 @@ import asyncio
 import base64
 import contextlib
 import getpass
+import html as html_lib
 import json
 import mimetypes
 import os
@@ -29,14 +31,16 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 from xml.etree import ElementTree as ET
 
 import httpx
+from playwright.async_api import async_playwright
 
 from eeclass_mcp.client.auth import PlaywrightAuthProvider
 from eeclass_mcp.client.http_client import HttpxEeClassClient
@@ -53,6 +57,9 @@ from eeclass_mcp.parsers.course import parse_courses
 _DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 _DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 _DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+_DEFAULT_SYSTEM_PROMPT_PATH = (
+    Path(__file__).resolve().parent / "prompts" / "homework_latex_system.txt"
+)
 _EDITABLE = (ReportState.NOT_SUBMITTED, ReportState.DRAFT, ReportState.WITHDRAWN_DRAFT)
 _PLACEHOLDER_USERNAMES = {"", "your_student_id"}
 _PLACEHOLDER_PASSWORDS = {"", "your_password"}
@@ -64,6 +71,7 @@ _CLI_AGENTS: tuple[tuple[Literal["agy", "claude", "codex", "gemini-cli"], str], 
 )
 _CLI_PROVIDER_NAMES = frozenset(name for name, _ in _CLI_AGENTS)
 _ALL_BACKENDS = ("auto", "agy", "claude", "codex", "gemini-cli", "gemini", "openai")
+_LATEX_COMPILERS = ("tectonic", "xelatex", "lualatex", "pdflatex")
 _TEXT_EXTS = frozenset(
     {
         ".txt",
@@ -103,16 +111,17 @@ class LlmConfig:
     model: str = ""
     base_url: str = ""
     cli_path: str = ""
+    effort: str = "medium"
 
 
 @dataclass(frozen=True)
 class GeneratedHomework:
     """Structured homework output produced by the AI backend."""
 
-    title: str | None
-    content: str
-    attachment_filename: str | None = None
-    attachment_content: str | None = None
+    title: str
+    summary: str
+    latex: str
+    content: str = ""
 
 
 def _parse_dotenv(env_path: Path | None) -> dict[str, str]:
@@ -188,11 +197,11 @@ def _ensure_eeclass_env(repo_root: Path) -> None:
     print("  已儲存帳密至 .env。\n")
 
 
-def _detect_cli_agent(which: Callable[[str], str | None]) -> LlmConfig | None:
+def _detect_cli_agent(which: Callable[[str], str | None], effort: str) -> LlmConfig | None:
     for provider, executable in _CLI_AGENTS:
         found = which(executable)
         if found:
-            return LlmConfig(provider=provider, cli_path=found)
+            return LlmConfig(provider=provider, cli_path=found, effort=effort)
     return None
 
 
@@ -202,6 +211,7 @@ def resolve_llm_config(
     environ: Mapping[str, str] | None = None,
     which: Callable[[str], str | None] = shutil.which,
     preferred_backend: str = "auto",
+    effort: str = "medium",
 ) -> LlmConfig:
     """Resolve an AI backend from API keys in ``.env``/env or installed local Agent CLIs."""
     merged = _parse_dotenv(env_path)
@@ -224,7 +234,7 @@ def resolve_llm_config(
         elif openai_key or generic_key:
             provider = "openai"
         else:
-            cli_cfg = _detect_cli_agent(which)
+            cli_cfg = _detect_cli_agent(which, effort)
             if cli_cfg is not None:
                 return cli_cfg
             raise ValueError(
@@ -241,7 +251,7 @@ def resolve_llm_config(
         cli_path = which(exe)
         if not cli_path:
             raise ValueError(f"已指定後端 {provider}，但在系統 PATH 找不到 `{exe}` 指令。")
-        return LlmConfig(provider=provider, cli_path=cli_path)
+        return LlmConfig(provider=provider, cli_path=cli_path, effort=effort)
 
     if provider == "gemini":
         api_key = gemini_key or generic_key
@@ -263,6 +273,17 @@ def resolve_llm_config(
         model=model or _DEFAULT_OPENAI_MODEL,
         base_url=base_url or _DEFAULT_OPENAI_BASE_URL,
     )
+
+
+def load_system_prompt(path: Path | None = None) -> str:
+    """Load the LaTeX homework system prompt from ``path`` or the default prompt file."""
+    target = path or _DEFAULT_SYSTEM_PROMPT_PATH
+    if not target.is_file():
+        raise ValueError(f"找不到系統提示詞檔案：{target}")
+    text = target.read_text(encoding="utf-8").strip()
+    if not text:
+        raise ValueError(f"系統提示詞檔案是空的：{target}")
+    return text
 
 
 def _extract_docx_text(path: Path) -> str | None:
@@ -309,11 +330,14 @@ def build_homework_prompt(
     extracted_attachments: list[tuple[str, str]],
     extra_instruction: str | None = None,
     *,
+    system_prompt: str | None = None,
     attachment_paths: list[Path] | None = None,
 ) -> str:
-    """Build a structured prompt instructing the AI backend to return JSON homework output."""
+    """Build the full prompt combining the LaTeX system prompt and assignment context."""
     parts = [
-        "你是一位嚴謹的大學課程助教與學生助手，請根據以下作業資訊完成作業。",
+        system_prompt or load_system_prompt(),
+        "",
+        "=== 作業資訊 ===",
         f"課程名稱：{course_name}",
         f"作業標題：{assignment.title}",
         f"繳交期限：{assignment.due_at or '未標示'}",
@@ -330,7 +354,7 @@ def build_homework_prompt(
 
     if attachment_paths:
         parts.append("")
-        parts.append("【本機已下載的作業附件路徑（若有二進位檔如 PDF/圖片可直接讀取）】")
+        parts.append("【未擷取文字的本機二進位附件路徑（如有需要可直接讀取）】")
         for path in attachment_paths:
             parts.append(f"- {path}")
 
@@ -338,70 +362,452 @@ def build_homework_prompt(
         parts.append("")
         parts.append(f"【使用者額外要求】\n{extra_instruction.strip()}")
 
-    parts.extend(
-        [
-            "",
-            "請嚴格只回傳一個 JSON 物件（不要多餘前言），格式如下：",
-            "{",
-            '  "title": "作業報告標題（字串，若無特殊需求可沿用或精簡原作業標題）",',
-            '  "content": "完整作業解答本文（純文字或條列清楚的說明）",',
-            '  "attachment_filename": '
-            '"若需要附檔繳交填檔名如 solution.py 或 report.md，否則填 null",',
-            '  "attachment_content": "對應 attachment_filename 的完整檔案內容，若無附檔則填 null"',
-            "}",
-        ]
-    )
     return "\n".join(parts)
 
 
+def _escape_latex_text(text: str) -> str:
+    replacements = (
+        ("\\", r"\textbackslash{}"),
+        ("&", r"\&"),
+        ("%", r"\%"),
+        ("$", r"\$"),
+        ("#", r"\#"),
+        ("_", r"\_"),
+        ("{", r"\{"),
+        ("}", r"\}"),
+    )
+    out = text
+    for old, new in replacements:
+        out = out.replace(old, new)
+    return out
+
+
+def wrap_plain_text_as_latex(title: str, body: str) -> str:
+    """Wrap plain text into a minimal valid LaTeX document."""
+    safe_title = _escape_latex_text(title)
+    paragraphs = [_escape_latex_text(p.strip()) for p in body.strip().split("\n\n") if p.strip()]
+    joined = "\n\n".join(paragraphs) or "（無內容）"
+    return (
+        "\\documentclass[12pt,a4paper]{article}\n"
+        "\\usepackage{amsmath,amssymb}\n"
+        f"\\title{{{safe_title}}}\n"
+        "\\author{}\n"
+        "\\date{\\today}\n"
+        "\\begin{document}\n"
+        "\\maketitle\n\n"
+        f"{joined}\n\n"
+        "\\end{document}\n"
+    )
+
+
 def parse_llm_homework_response(raw_text: str, fallback_title: str) -> GeneratedHomework:
-    """Parse JSON homework output from the AI backend, falling back cleanly to plain text."""
+    """Parse JSON (``title``, ``summary``, ``latex``) or raw LaTeX from the AI output."""
     cleaned = raw_text.strip()
-    fenced = re.match(r"^```(?:json)?\s*\n(.*?)\n```$", cleaned, re.DOTALL | re.IGNORECASE)
+    fenced = re.match(r"^```(?:json|latex|tex)?\s*\n(.*?)\n```$", cleaned, re.DOTALL | re.I)
     candidate = fenced.group(1).strip() if fenced else cleaned
 
     if not candidate.startswith("{"):
         start = candidate.find("{")
         end = candidate.rfind("}")
         if start != -1 and end > start:
-            candidate = candidate[start : end + 1]
+            maybe_json = candidate[start : end + 1]
+            with contextlib.suppress(json.JSONDecodeError):
+                parsed = json.loads(maybe_json)
+                if isinstance(parsed, dict) and any(k in parsed for k in ("latex", "content")):
+                    candidate = maybe_json
 
     try:
         parsed = json.loads(candidate)
     except json.JSONDecodeError:
-        return GeneratedHomework(title=fallback_title, content=cleaned)
+        if r"\documentclass" in candidate and r"\end{document}" in candidate:
+            title_match = re.search(r"\\title\{([^}]*)\}", candidate)
+            title = title_match.group(1).strip() if title_match else fallback_title
+            summary = latex_to_terminal_preview(candidate)[:600]
+            return GeneratedHomework(title=title, summary=summary, latex=candidate)
+        latex = wrap_plain_text_as_latex(fallback_title, cleaned)
+        return GeneratedHomework(
+            title=fallback_title, summary=cleaned, latex=latex, content=cleaned
+        )
 
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("content"), str):
-        return GeneratedHomework(title=fallback_title, content=cleaned)
+    if not isinstance(parsed, dict):
+        latex = wrap_plain_text_as_latex(fallback_title, cleaned)
+        return GeneratedHomework(
+            title=fallback_title, summary=cleaned, latex=latex, content=cleaned
+        )
 
     raw_title = parsed.get("title")
     title = (
         raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else fallback_title
     )
-    content = parsed["content"].strip()
+    raw_summary = parsed.get("summary")
+    raw_content = parsed.get("content")
+    raw_latex = parsed.get("latex")
 
-    raw_filename = parsed.get("attachment_filename")
-    raw_file_body = parsed.get("attachment_content")
-    filename: str | None = None
-    file_body: str | None = None
-    if isinstance(raw_filename, str) and isinstance(raw_file_body, str) and raw_file_body.strip():
-        basename = Path(raw_filename.replace("\\", "/")).name.strip()
-        if basename and basename not in (".", ".."):
-            filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", basename)
-            file_body = raw_file_body
+    summary = ""
+    if isinstance(raw_summary, str) and raw_summary.strip():
+        summary = raw_summary.strip()
+    elif isinstance(raw_content, str) and raw_content.strip():
+        summary = raw_content.strip()
 
-    return GeneratedHomework(
-        title=title,
-        content=content,
-        attachment_filename=filename,
-        attachment_content=file_body,
+    if isinstance(raw_latex, str) and raw_latex.strip():
+        latex = raw_latex.strip()
+        if not summary:
+            summary = latex_to_terminal_preview(latex)[:600]
+        return GeneratedHomework(title=title, summary=summary, latex=latex, content=summary)
+
+    body = summary or cleaned
+    latex = wrap_plain_text_as_latex(title, body)
+    return GeneratedHomework(title=title, summary=body, latex=latex, content=body)
+
+
+def _extract_braced(text: str, start: int) -> tuple[str, int] | None:
+    if start >= len(text) or text[start] != "{":
+        return None
+    depth = 0
+    for idx in range(start, len(text)):
+        if text[idx] == "{" and (idx == 0 or text[idx - 1] != "\\"):
+            depth += 1
+        elif text[idx] == "}" and (idx == 0 or text[idx - 1] != "\\"):
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : idx], idx + 1
+    return None
+
+
+def _replace_macro(text: str, macro: str, transform: Callable[[str], str]) -> str:
+    token = f"\\{macro}{{"
+    out: list[str] = []
+    pos = 0
+    while True:
+        idx = text.find(token, pos)
+        if idx == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:idx])
+        extracted = _extract_braced(text, idx + len(token) - 1)
+        if extracted is None:
+            out.append(token)
+            pos = idx + len(token)
+        else:
+            inner, end = extracted
+            out.append(transform(inner))
+            pos = end
+    return "".join(out)
+
+
+def _extract_latex_body(latex: str) -> tuple[str, str]:
+    title_match = re.search(r"\\title\{([^}]*)\}", latex)
+    title = title_match.group(1).strip() if title_match else "作業報告"
+    doc_match = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", latex, re.DOTALL)
+    body = doc_match.group(1) if doc_match else latex
+    body = re.sub(r"\\maketitle\b", "", body)
+    body = re.sub(r"\\tableofcontents\b", "", body)
+    return title, body.strip()
+
+
+def latex_to_terminal_preview(latex: str) -> str:
+    """Convert structured LaTeX into clean, readable terminal text."""
+    title, body = _extract_latex_body(latex)
+    lines: list[str] = [f"標題：{title}", "=" * min(60, max(20, len(title) * 2 + 6))]
+
+    sec_no = 0
+    sub_no = 0
+    in_verbatim = False
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if re.match(r"\\begin\{(?:verbatim|lstlisting)\}", line):
+            in_verbatim = True
+            lines.append("```")
+            continue
+        if re.match(r"\\end\{(?:verbatim|lstlisting)\}", line):
+            in_verbatim = False
+            lines.append("```")
+            continue
+        if in_verbatim:
+            lines.append(raw_line.rstrip())
+            continue
+        if not line or line.startswith("%"):
+            lines.append("")
+            continue
+        if m := re.match(r"\\section\*?\{(.+)\}$", line):
+            sec_no += 1
+            sub_no = 0
+            lines.append(f"\n## {sec_no}. {m.group(1)}")
+            continue
+        if m := re.match(r"\\subsection\*?\{(.+)\}$", line):
+            sub_no += 1
+            lines.append(f"\n### {sec_no}.{sub_no} {m.group(1)}")
+            continue
+        if m := re.match(r"\\subsubsection\*?\{(.+)\}$", line):
+            lines.append(f"\n#### {m.group(1)}")
+            continue
+        if re.match(r"\\(?:begin|end)\{(?:itemize|enumerate)\}", line):
+            continue
+        if line.startswith(r"\item"):
+            item_text = line[len(r"\item") :].strip()
+            lines.append(f"  • {_clean_inline_latex_text(item_text)}")
+            continue
+        lines.append(_clean_inline_latex_text(line))
+
+    text = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _clean_inline_latex_text(text: str) -> str:
+    out = text
+    for macro in ("textbf", "textit", "emph", "texttt", "underline"):
+        out = _replace_macro(out, macro, lambda s: s)
+    for esc, plain in ((r"\_", "_"), (r"\%", "%"), (r"\#", "#"), (r"\&", "&"), (r"\$", "$")):
+        out = out.replace(esc, plain)
+    return out.replace(r"\\", "\n")
+
+
+def _format_inline_html(text: str) -> str:
+    escaped = html_lib.escape(text)
+    for macro, tag in (
+        ("textbf", "strong"),
+        ("textit", "em"),
+        ("emph", "em"),
+        ("texttt", "code"),
+        ("underline", "u"),
+    ):
+        escaped = _replace_macro(escaped, macro, lambda s, t=tag: f"<{t}>{s}</{t}>")
+    for esc, plain in (
+        (r"\_", "_"),
+        (r"\%", "%"),
+        (r"\#", "#"),
+        (r"\&amp;", "&amp;"),
+        (r"\$", "$"),
+    ):
+        escaped = escaped.replace(esc, plain)
+    return escaped.replace(r"\\", "<br>")
+
+
+def latex_to_html(latex: str, *, include_katex: bool = True) -> str:
+    """Convert structured LaTeX into print-ready A4 academic HTML."""
+    title, body = _extract_latex_body(latex)
+    html_parts: list[str] = []
+    sec_no = 0
+    sub_no = 0
+    list_stack: list[str] = []
+    in_verbatim = False
+    verbatim_lines: list[str] = []
+    para_lines: list[str] = []
+
+    def flush_para() -> None:
+        if para_lines:
+            joined = " ".join(para_lines)
+            html_parts.append(f"<p>{_format_inline_html(joined)}</p>")
+            para_lines.clear()
+
+    def close_lists() -> None:
+        while list_stack:
+            html_parts.append(f"</{list_stack.pop()}>")
+
+    for raw_line in body.splitlines():
+        stripped = raw_line.strip()
+        if re.match(r"\\begin\{(?:verbatim|lstlisting)\}", stripped):
+            flush_para()
+            in_verbatim = True
+            verbatim_lines.clear()
+            continue
+        if re.match(r"\\end\{(?:verbatim|lstlisting)\}", stripped):
+            in_verbatim = False
+            code_html = html_lib.escape("\n".join(verbatim_lines))
+            html_parts.append(f"<pre><code>{code_html}</code></pre>")
+            continue
+        if in_verbatim:
+            verbatim_lines.append(raw_line.rstrip())
+            continue
+
+        if not stripped or stripped.startswith("%"):
+            flush_para()
+            continue
+
+        if m := re.match(r"\\section\*?\{(.+)\}$", stripped):
+            flush_para()
+            close_lists()
+            sec_no += 1
+            sub_no = 0
+            html_parts.append(f"<h2>{sec_no}. {_format_inline_html(m.group(1))}</h2>")
+            continue
+        if m := re.match(r"\\subsection\*?\{(.+)\}$", stripped):
+            flush_para()
+            close_lists()
+            sub_no += 1
+            html_parts.append(f"<h3>{sec_no}.{sub_no} {_format_inline_html(m.group(1))}</h3>")
+            continue
+        if m := re.match(r"\\subsubsection\*?\{(.+)\}$", stripped):
+            flush_para()
+            close_lists()
+            html_parts.append(f"<h4>{_format_inline_html(m.group(1))}</h4>")
+            continue
+        if stripped.startswith(r"\begin{itemize}"):
+            flush_para()
+            list_stack.append("ul")
+            html_parts.append("<ul>")
+            continue
+        if stripped.startswith(r"\begin{enumerate}"):
+            flush_para()
+            list_stack.append("ol")
+            html_parts.append("<ol>")
+            continue
+        if stripped.startswith((r"\end{itemize}", r"\end{enumerate}")):
+            flush_para()
+            if list_stack:
+                html_parts.append(f"</{list_stack.pop()}>")
+            continue
+        if stripped.startswith(r"\item"):
+            flush_para()
+            if not list_stack:
+                list_stack.append("ul")
+                html_parts.append("<ul>")
+            item_body = stripped[len(r"\item") :].strip()
+            html_parts.append(f"<li>{_format_inline_html(item_body)}</li>")
+            continue
+
+        para_lines.append(stripped)
+
+    flush_para()
+    close_lists()
+
+    katex_head = ""
+    if include_katex:
+        katex_head = (
+            '<link rel="stylesheet" '
+            'href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">\n'
+            "<script defer "
+            'src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>\n'
+            "<script defer "
+            'src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" '
+            'onload="renderMathInElement(document.body, {delimiters: ['
+            "{left: '$$', right: '$$', display: true}, "
+            "{left: '\\\\[', right: '\\\\]', display: true}, "
+            "{left: '$', right: '$', display: false}, "
+            "{left: '\\\\(', right: '\\\\)', display: false}"
+            ']});"></script>\n'
+        )
+
+    safe_title = _format_inline_html(title)
+    body_html = "\n".join(html_parts)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="zh-Hant">\n'
+        "<head>\n"
+        '<meta charset="utf-8">\n'
+        f"<title>{safe_title}</title>\n"
+        f"{katex_head}"
+        "<style>\n"
+        "  @page { size: A4; margin: 22mm 20mm; }\n"
+        "  body {\n"
+        '    font-family: "PingFang TC", "Noto Serif CJK TC", "Microsoft JhengHei", '
+        "Georgia, serif;\n"
+        "    font-size: 11.5pt; line-height: 1.72; color: #1a1a1a;\n"
+        "  }\n"
+        "  h1.doc-title {\n"
+        "    text-align: center; font-size: 18pt; margin: 0 0 18pt 0;\n"
+        "    padding-bottom: 10pt; border-bottom: 1.5px solid #333;\n"
+        "  }\n"
+        "  h2 { font-size: 14pt; margin: 18pt 0 8pt; color: #111; }\n"
+        "  h3 { font-size: 12.2pt; margin: 13pt 0 6pt; color: #222; }\n"
+        "  p { margin: 0 0 9pt; text-align: justify; }\n"
+        "  ul, ol { margin: 0 0 10pt; padding-left: 20pt; }\n"
+        "  li { margin-bottom: 4pt; }\n"
+        "  pre {\n"
+        "    background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 4px;\n"
+        "    padding: 9pt 11pt; font-size: 9.5pt; line-height: 1.45;\n"
+        "    white-space: pre-wrap; word-break: break-word;\n"
+        "  }\n"
+        "  code {\n"
+        '    font-family: "SFMono-Regular", Menlo, Consolas, monospace;\n'
+        "    font-size: 9.8pt; background: #f3f4f6; padding: 1pt 3pt; border-radius: 3px;\n"
+        "  }\n"
+        "  pre code { background: transparent; padding: 0; }\n"
+        "</style>\n"
+        "</head>\n"
+        "<body>\n"
+        f'<h1 class="doc-title">{safe_title}</h1>\n'
+        f"{body_html}\n"
+        "</body>\n"
+        "</html>\n"
     )
+
+
+async def render_html_to_pdf_playwright(
+    html: str, pdf_path: Path, *, allow_network: bool = True
+) -> None:
+    """Render HTML to an A4 PDF file using Playwright Chromium."""
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page()
+            wait_until = "networkidle" if allow_network else "domcontentloaded"
+            with contextlib.suppress(Exception):
+                await page.set_content(html, wait_until=wait_until, timeout=4000)
+            await page.pdf(
+                path=str(pdf_path),
+                format="A4",
+                print_background=True,
+                margin={"top": "20mm", "right": "18mm", "bottom": "20mm", "left": "18mm"},
+            )
+        finally:
+            await browser.close()
+
+
+async def compile_latex_to_pdf(
+    latex: str,
+    tex_path: Path,
+    pdf_path: Path,
+    *,
+    which: Callable[[str], str | None] = shutil.which,
+    allow_network: bool = True,
+) -> Literal["latex", "playwright"]:
+    """Write ``tex_path`` and compile ``pdf_path`` (local LaTeX compiler or Playwright)."""
+    tex_path.parent.mkdir(parents=True, exist_ok=True)
+    tex_path.write_text(latex, encoding="utf-8")
+
+    for compiler in _LATEX_COMPILERS:
+        exe = which(compiler)
+        if not exe:
+            continue
+        if compiler == "tectonic":
+            cmd = [exe, "--outdir", str(pdf_path.parent), str(tex_path)]
+        else:
+            cmd = [
+                exe,
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                "-output-directory",
+                str(pdf_path.parent),
+                str(tex_path),
+            ]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=str(tex_path.parent),
+        )
+        await proc.communicate()
+        expected_pdf = tex_path.with_suffix(".pdf")
+        if proc.returncode == 0 and expected_pdf.is_file():
+            if expected_pdf != pdf_path:
+                expected_pdf.replace(pdf_path)
+            return "latex"
+
+    html = latex_to_html(latex, include_katex=allow_network)
+    await render_html_to_pdf_playwright(html, pdf_path, allow_network=allow_network)
+    return "playwright"
 
 
 def build_cli_agent_command(cfg: LlmConfig, prompt: str) -> list[str]:
     """Build the non-interactive print/exec argv for a local AI Agent CLI."""
     if cfg.provider == "agy":
-        return [cfg.cli_path, "--output-format", "text", f"--print={prompt}"]
+        cmd = [cfg.cli_path, "--output-format", "text"]
+        if cfg.effort:
+            cmd.extend(["--effort", cfg.effort])
+        cmd.append(f"--print={prompt}")
+        return cmd
     if cfg.provider == "claude":
         return [cfg.cli_path, "-p", prompt]
     if cfg.provider == "codex":
@@ -419,8 +825,8 @@ async def call_cli_agent(cfg: LlmConfig, prompt: str, brief_path: Path, cwd: Pat
     effective_prompt = prompt
     if len(prompt) > _MAX_CLI_INLINE_PROMPT_CHARS:
         effective_prompt = (
-            f"請讀取檔案 {brief_path} 裡的完整作業說明與附件資訊，"
-            "完成作業後嚴格依照檔案最後規定的 JSON 格式只輸出一個 JSON 物件。"
+            f"請讀取檔案 {brief_path} 裡的完整系統提示、作業說明與附件資訊，"
+            "嚴格依照規範只輸出單一 JSON 物件。"
         )
 
     cmd = build_cli_agent_command(cfg, effective_prompt)
@@ -519,7 +925,7 @@ async def call_openai_compatible(
 
 
 def open_file_in_os(path: Path) -> bool:
-    """Open ``path`` with the OS default viewer/editor for user inspection."""
+    """Open ``path`` with the OS default viewer/editor."""
     try:
         if sys.platform == "darwin":
             subprocess.Popen(["open", str(path)])
@@ -536,14 +942,45 @@ def open_file_in_os(path: Path) -> bool:
         return False
 
 
+def _flush_stdin() -> None:
+    """Discard stale buffered keypresses made while waiting for AI generation."""
+    if sys.platform == "win32":
+        with contextlib.suppress(ImportError, OSError):
+            import msvcrt
+
+            while msvcrt.kbhit():
+                msvcrt.getch()
+        return
+    if sys.stdin.isatty():
+        with contextlib.suppress(ImportError, OSError):
+            import termios
+
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+
+
+async def _await_with_progress[T](coro: Awaitable[T], label: str) -> T:
+    task = asyncio.ensure_future(coro)
+    start = time.monotonic()
+    while not task.done():
+        elapsed = int(time.monotonic() - start)
+        print(f"\r{label}...（已等待 {elapsed}s）", end="", flush=True)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(task), timeout=1.0)
+    elapsed = int(time.monotonic() - start)
+    print(f"\r{label}... 完成（耗時 {elapsed}s）      ")
+    return await task
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description=(
-            "One-click AI homework pipeline: login -> fetch -> generate -> open -> submit."
-        )
+        description=("One-click AI homework pipeline: login -> fetch -> LaTeX -> PDF -> submit.")
     )
     parser.add_argument("--assignment-id", help="Target assignment ID directly.")
     parser.add_argument("--instruction", help="Extra instruction passed to the AI.")
+    parser.add_argument(
+        "--system-prompt",
+        help="Path to a custom system prompt file (defaults to homework_latex_system.txt).",
+    )
     parser.add_argument(
         "--backend",
         choices=_ALL_BACKENDS,
@@ -551,28 +988,30 @@ def _parse_args() -> argparse.Namespace:
         help="AI backend to use (default: auto-detect API key or local agy/claude/codex/gemini).",
     )
     parser.add_argument(
-        "--save-as-file",
-        help="Also write generated content to this filename and upload it as an attachment.",
+        "--effort",
+        choices=("low", "medium", "high"),
+        default="medium",
+        help="Reasoning effort passed to agy CLI (default: medium).",
     )
     parser.add_argument(
-        "--no-open",
+        "--open",
         action="store_true",
-        help="Do not automatically open the generated file in the OS default viewer.",
+        help="Also open the generated PDF in the OS viewer automatically.",
     )
     parser.add_argument(
         "--auto-submit",
         action="store_true",
-        help="Submit immediately without asking for confirmation.",
+        help="Submit the compiled PDF immediately without asking for confirmation.",
     )
     parser.add_argument(
         "--draft-only",
         action="store_true",
-        help="Save generated homework as a draft instead of submitting.",
+        help="Save generated PDF as a draft instead of submitting.",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Generate and print homework output without saving or submitting on ee-class.",
+        help="Generate LaTeX & PDF and display preview without saving or submitting on ee-class.",
     )
     parser.add_argument(
         "--show-browser",
@@ -644,25 +1083,53 @@ async def _inspect_report(
     return report_found.state, attachments
 
 
-def _choose_submit_mode(args: argparse.Namespace) -> Literal["submit", "draft", "cancel"]:
+def _choose_submit_mode(
+    args: argparse.Namespace, pdf_path: Path
+) -> Literal["submit", "draft", "cancel"]:
     if args.auto_submit:
         return "draft" if args.draft_only else "submit"
-    try:
-        if args.draft_only:
-            ans = input("確認將以上 AI 生成內容存成草稿？請輸入 y（其他鍵取消）：").strip().lower()
-            return "draft" if ans == "y" else "cancel"
-        ans = (
-            input("確認正式繳交請輸入 y，改存草稿請輸入 d，取消請輸入 n（預設 n）：")
-            .strip()
-            .lower()
-        )
-    except EOFError:
-        return "cancel"
-    if ans == "y":
-        return "submit"
-    if ans == "d":
-        return "draft"
-    return "cancel"
+
+    _flush_stdin()
+    while True:
+        try:
+            if args.draft_only:
+                ans = (
+                    input("確認將 PDF 存成草稿請輸入 y，開啟 PDF 請輸入 o，取消請輸入 n：")
+                    .strip()
+                    .lower()
+                )
+                if ans == "y":
+                    return "draft"
+                if ans == "o":
+                    open_file_in_os(pdf_path)
+                    continue
+                if ans in ("n", "q"):
+                    return "cancel"
+                print("請明確輸入 y（存草稿）、o（開啟 PDF）或 n（取消）。")
+                continue
+
+            ans = (
+                input(
+                    "確認正式繳交 PDF 請輸入 y，改存草稿請輸入 d，開啟 PDF 請輸入 o，取消請輸入 n："
+                )
+                .strip()
+                .lower()
+            )
+        except EOFError:
+            return "cancel"
+        if ans == "y":
+            return "submit"
+        if ans == "d":
+            return "draft"
+        if ans == "o":
+            if open_file_in_os(pdf_path):
+                print(f"已開啟 PDF：{pdf_path}")
+            else:
+                print(f"無法自動開啟，請手動查看：{pdf_path}")
+            continue
+        if ans in ("n", "q"):
+            return "cancel"
+        print("請明確輸入 y（正式繳交）、d（存草稿）、o（開啟 PDF）或 n（取消）。")
 
 
 async def run_pipeline(args: argparse.Namespace) -> int:
@@ -670,7 +1137,12 @@ async def run_pipeline(args: argparse.Namespace) -> int:
     try:
         _ensure_eeclass_env(repo_root)
         settings = _load_eeclass_settings(args.show_browser)
-        llm_cfg = resolve_llm_config(repo_root / ".env", preferred_backend=args.backend)
+        system_prompt = load_system_prompt(Path(args.system_prompt) if args.system_prompt else None)
+        llm_cfg = resolve_llm_config(
+            repo_root / ".env",
+            preferred_backend=args.backend,
+            effort=args.effort,
+        )
     except ValueError as exc:
         print(f"設定不完整：{exc}")
         return 1
@@ -718,6 +1190,7 @@ async def run_pipeline(args: argparse.Namespace) -> int:
 
         extracted: list[tuple[str, str]] = []
         binary_for_gemini: list[Path] = []
+        binary_for_cli: list[Path] = []
         for path in downloaded_paths:
             text = extract_attachment_text(path)
             if text is not None:
@@ -725,7 +1198,8 @@ async def run_pipeline(args: argparse.Namespace) -> int:
             elif llm_cfg.provider == "gemini" and path.suffix.lower() in _GEMINI_INLINE_EXTS:
                 binary_for_gemini.append(path)
             elif llm_cfg.provider in _CLI_PROVIDER_NAMES:
-                print(f"  （將附件路徑交由 {llm_cfg.provider} 直接讀取：{path.name}）")
+                binary_for_cli.append(path)
+                print(f"  （將二進位附件路徑交由 {llm_cfg.provider} 直接讀取：{path.name}）")
             else:
                 print(f"  （附件 {path.name} 為二進位格式，無法自動擷取文字）")
 
@@ -742,80 +1216,57 @@ async def run_pipeline(args: argparse.Namespace) -> int:
             detail,
             extracted,
             extra_instruction,
-            attachment_paths=downloaded_paths if llm_cfg.provider in _CLI_PROVIDER_NAMES else None,
+            system_prompt=system_prompt,
+            attachment_paths=binary_for_cli or None,
         )
-        print(f"[4/6] 正在自動執行 AI prompt（{llm_cfg.provider}）生成作業...")
         out_dir = settings.download_dir / f"generated_{target_id}"
+        label = f"[4/6] 正在自動執行 AI prompt（{llm_cfg.provider}）生成 LaTeX 作業"
         if llm_cfg.provider == "gemini":
-            raw_reply = await call_gemini(llm_cfg, prompt, binary_for_gemini)
+            raw_reply = await _await_with_progress(
+                call_gemini(llm_cfg, prompt, binary_for_gemini), label
+            )
         elif llm_cfg.provider == "openai":
-            raw_reply = await call_openai_compatible(llm_cfg, prompt)
+            raw_reply = await _await_with_progress(call_openai_compatible(llm_cfg, prompt), label)
         else:
-            raw_reply = await call_cli_agent(
-                llm_cfg, prompt, out_dir / "assignment_brief.md", cwd=repo_root
+            raw_reply = await _await_with_progress(
+                call_cli_agent(llm_cfg, prompt, out_dir / "assignment_brief.md", cwd=repo_root),
+                label,
             )
 
         generated = parse_llm_homework_response(raw_reply, fallback_title=detail.title)
+        tex_path = out_dir / f"homework_{target_id}.tex"
+        pdf_path = out_dir / f"homework_{target_id}.pdf"
+        compiler_used = await compile_latex_to_pdf(generated.latex, tex_path, pdf_path)
 
-        out_dir.mkdir(parents=True, exist_ok=True)
-        content_file = out_dir / "submission_content.txt"
-        content_file.write_text(generated.content, encoding="utf-8")
-
-        upload_files: list[Path] = []
-        if args.save_as_file:
-            safe_name = Path(args.save_as_file.replace("\\", "/")).name
-            out_path = out_dir / safe_name
-            out_path.write_text(generated.attachment_content or generated.content, encoding="utf-8")
-            upload_files.append(out_path)
-        elif generated.attachment_filename and generated.attachment_content:
-            out_path = out_dir / generated.attachment_filename
-            out_path.write_text(generated.attachment_content, encoding="utf-8")
-            upload_files.append(out_path)
-
-        review_target = upload_files[0] if upload_files else content_file
-
-        print("\n=== AI 生成作業預覽 ===")
+        print("\n================ AI 生成作業內容 ================")
+        print(latex_to_terminal_preview(generated.latex))
+        print("================================================")
         print(f"目標作業：[{target_id}] {detail.title}")
-        print(f"生成標題：{generated.title}")
-        print(f"目前附件：{existing_files or '無'}")
-        print(f"產生檔案：{review_target}")
-        print(f"預計上傳附件：{[str(p) for p in upload_files] or '無（僅文字內文）'}")
-        print("--- 內文預覽 ---")
-        print(generated.content[:1500])
-        if len(generated.content) > 1500:
-            print(f"...（共 {len(generated.content)} 字元）")
-        print("======================")
+        print(f"報告標題：{generated.title}")
+        print(f"LaTeX 檔：{tex_path}")
+        print(f"PDF 檔案：{pdf_path}（編譯方式：{compiler_used}）")
+        print(f"原有附件：{existing_files or '無'}")
 
-        if not args.no_open and not args.auto_submit:
-            if open_file_in_os(review_target):
-                print(f"已自動開啟產生的檔案供你確認／微調：{review_target}")
-            else:
-                print(f"請自行開啟檢查檔案：{review_target}")
+        if args.open and not args.auto_submit:
+            open_file_in_os(pdf_path)
 
         if args.dry_run:
-            print("[5/6] --dry-run 模式：僅預覽並開啟生成檔案，未寫入 ee-class。")
+            print("[5/6] --dry-run 模式：已完成預覽與 PDF 編譯，未寫入 ee-class。")
             return 0
 
-        mode = _choose_submit_mode(args)
+        mode = _choose_submit_mode(args, pdf_path)
         if mode == "cancel":
             print("[5/6] 已取消送出。")
             return 0
 
-        final_content = generated.content
-        if review_target == content_file and content_file.is_file():
-            edited = content_file.read_text(encoding="utf-8").strip()
-            if edited:
-                final_content = edited
-
-        policy = ExistingAttachmentPolicy.KEEP_AND_ADD if upload_files and existing_files else None
-        file_args: list[Path] | None = upload_files or None
+        policy = ExistingAttachmentPolicy.KEEP_AND_ADD if existing_files else None
         if mode == "draft":
-            print("[5/6] 正在儲存作業草稿...")
+            print("[5/6] 正在將 PDF 儲存為作業草稿...")
             result = await client.save_assignment_draft(
                 target_id,
                 title=generated.title,
-                content=final_content,
-                file_paths=file_args,
+                content=generated.summary or None,
+                file_paths=[pdf_path],
                 existing_attachment_policy=policy,
             )
             print(
@@ -823,12 +1274,12 @@ async def run_pipeline(args: argparse.Namespace) -> int:
                 f"附件={[a.filename for a in result.attachments]}"
             )
         else:
-            print("[5/6] 正在正式繳交作業...")
+            print("[5/6] 正在正式繳交 PDF 作業...")
             result = await client.submit_assignment(
                 target_id,
                 title=generated.title,
-                content=final_content,
-                file_paths=file_args,
+                content=generated.summary or None,
+                file_paths=[pdf_path],
                 existing_attachment_policy=policy,
             )
             print(

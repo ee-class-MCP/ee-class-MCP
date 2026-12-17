@@ -1,5 +1,6 @@
 """Offline unit tests for scripts/auto_homework_pipeline.py."""
 
+import argparse
 import importlib.util
 import json
 import subprocess
@@ -17,6 +18,15 @@ _SPEC = importlib.util.spec_from_file_location("auto_homework_pipeline", _SCRIPT
 assert _SPEC is not None and _SPEC.loader is not None
 pipeline = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(pipeline)
+
+
+def test_load_system_prompt_reads_default_latex_prompt() -> None:
+    prompt = pipeline.load_system_prompt()
+    assert r"\documentclass" in prompt
+    assert '"latex"' in prompt
+
+    with pytest.raises(ValueError, match="找不到系統提示詞檔案"):
+        pipeline.load_system_prompt(Path("/tmp/nonexistent-system-prompt.txt"))
 
 
 def test_resolve_llm_config_variants_and_missing_key(tmp_path: Path) -> None:
@@ -45,9 +55,11 @@ def test_resolve_llm_config_variants_and_missing_key(tmp_path: Path) -> None:
         None,
         environ={},
         which=lambda name: f"/usr/local/bin/{name}" if name == "agy" else None,
+        effort="low",
     )
     assert cli_auto.provider == "agy"
     assert cli_auto.cli_path == "/usr/local/bin/agy"
+    assert cli_auto.effort == "low"
 
     codex_explicit = pipeline.resolve_llm_config(
         None,
@@ -64,8 +76,8 @@ def test_resolve_llm_config_variants_and_missing_key(tmp_path: Path) -> None:
 
 def test_build_cli_agent_command_supports_all_local_agents() -> None:
     assert pipeline.build_cli_agent_command(
-        pipeline.LlmConfig(provider="agy", cli_path="/bin/agy"), "solve"
-    ) == ["/bin/agy", "--output-format", "text", "--print=solve"]
+        pipeline.LlmConfig(provider="agy", cli_path="/bin/agy", effort="medium"), "solve"
+    ) == ["/bin/agy", "--output-format", "text", "--effort", "medium", "--print=solve"]
     assert pipeline.build_cli_agent_command(
         pipeline.LlmConfig(provider="claude", cli_path="/bin/claude"), "solve"
     ) == ["/bin/claude", "-p", "solve"]
@@ -80,8 +92,8 @@ def test_build_cli_agent_command_supports_all_local_agents() -> None:
 def test_open_file_in_os_invokes_launcher_and_handles_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    target = tmp_path / "solution.py"
-    target.write_text("print(1)\n", encoding="utf-8")
+    target = tmp_path / "homework.pdf"
+    target.write_bytes(b"%PDF-1.4\n")
 
     opened: list[list[str]] = []
 
@@ -122,33 +134,109 @@ def test_extract_attachment_text_for_text_and_docx(tmp_path: Path) -> None:
     assert pipeline.extract_attachment_text(bin_file) is None
 
 
-def test_parse_llm_homework_response_json_sanitization_and_fallback() -> None:
-    fenced = (
+def test_parse_llm_homework_response_json_raw_latex_and_fallback() -> None:
+    latex_doc = (
+        "\\documentclass[12pt,a4paper]{article}\n"
+        "\\title{編譯器作業一}\n"
+        "\\begin{document}\n\\maketitle\n"
+        "\\section{詞法分析}\n解答內容\n"
+        "\\end{document}"
+    )
+    fenced_json = (
         "```json\n"
         + json.dumps(
             {
                 "title": "編譯器作業一",
-                "content": "完整解答內容",
-                "attachment_filename": "../../evil/solution.py",
-                "attachment_content": "def solve():\n    return 42\n",
+                "summary": "重點摘要",
+                "latex": latex_doc,
             },
             ensure_ascii=False,
         )
         + "\n```"
     )
-    parsed = pipeline.parse_llm_homework_response(fenced, fallback_title="預設標題")
+    parsed = pipeline.parse_llm_homework_response(fenced_json, fallback_title="預設標題")
     assert parsed.title == "編譯器作業一"
-    assert parsed.content == "完整解答內容"
-    assert parsed.attachment_filename == "solution.py"
-    assert parsed.attachment_content == "def solve():\n    return 42\n"
+    assert parsed.summary == "重點摘要"
+    assert parsed.latex == latex_doc
 
-    plain = pipeline.parse_llm_homework_response("這是一般純文字回答", fallback_title="HW1")
+    raw_latex = pipeline.parse_llm_homework_response(latex_doc, fallback_title="Fallback")
+    assert raw_latex.title == "編譯器作業一"
+    assert "\\section{詞法分析}" in raw_latex.latex
+
+    plain = pipeline.parse_llm_homework_response("這是一般純文字_底線回答", fallback_title="HW1")
     assert plain.title == "HW1"
-    assert plain.content == "這是一般純文字回答"
-    assert plain.attachment_filename is None
+    assert r"\documentclass" in plain.latex
+    assert r"\_" in plain.latex
 
 
-def test_build_homework_prompt_includes_details_and_attachments() -> None:
+def test_latex_to_html_and_terminal_preview() -> None:
+    latex = (
+        "\\documentclass[12pt,a4paper]{article}\n"
+        "\\title{演算法 <作業一>}\n"
+        "\\begin{document}\n\\maketitle\n"
+        "\\section{時間複雜度}\n"
+        "\\subsection{證明}\n"
+        "這段有 \\textbf{粗體} 與 \\texttt{O(n\\_log\\_n)}。\n"
+        "\\begin{itemize}\n"
+        "\\item 第一點\n"
+        "\\item 第二點\n"
+        "\\end{itemize}\n"
+        "\\begin{verbatim}\ndef solve():\n    return 1 < 2\n\\end{verbatim}\n"
+        "\\end{document}\n"
+    )
+    preview = pipeline.latex_to_terminal_preview(latex)
+    assert "標題：演算法 <作業一>" in preview
+    assert "## 1. 時間複雜度" in preview
+    assert "### 1.1 證明" in preview
+    assert "• 第一點" in preview
+    assert "O(n_log_n)" in preview
+
+    rendered_html = pipeline.latex_to_html(latex, include_katex=False)
+    assert "演算法 &lt;作業一&gt;" in rendered_html
+    assert "<h2>1. 時間複雜度</h2>" in rendered_html
+    assert "<h3>1.1 證明</h3>" in rendered_html
+    assert "<strong>粗體</strong>" in rendered_html
+    assert "<li>第一點</li>" in rendered_html
+    assert "<pre><code>def solve():\n    return 1 &lt; 2</code></pre>" in rendered_html
+
+
+def test_choose_submit_mode_ignores_blank_and_handles_open_and_confirm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = tmp_path / "homework.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n")
+    opened: list[Path] = []
+    monkeypatch.setattr(pipeline, "open_file_in_os", lambda p: opened.append(p) or True)
+
+    answers = iter(["", "o", "y"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    args = argparse.Namespace(auto_submit=False, draft_only=False)
+    assert pipeline._choose_submit_mode(args, pdf_path) == "submit"
+    assert opened == [pdf_path]
+
+    answers_draft = iter(["", "d"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers_draft))
+    assert pipeline._choose_submit_mode(args, pdf_path) == "draft"
+
+    answers_cancel = iter(["n"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers_cancel))
+    assert pipeline._choose_submit_mode(args, pdf_path) == "cancel"
+
+
+async def test_compile_latex_to_pdf_via_playwright_fallback(tmp_path: Path) -> None:
+    latex = pipeline.wrap_plain_text_as_latex("測試作業", "這是測試段落\n\n第二段")
+    tex_path = tmp_path / "hw.tex"
+    pdf_path = tmp_path / "hw.pdf"
+    engine = await pipeline.compile_latex_to_pdf(
+        latex, tex_path, pdf_path, which=lambda _cmd: None, allow_network=False
+    )
+    assert engine == "playwright"
+    assert tex_path.is_file()
+    assert pdf_path.is_file()
+    assert pdf_path.read_bytes().startswith(b"%PDF-")
+
+
+def test_build_homework_prompt_includes_system_prompt_and_attachments() -> None:
     assignment = Assignment(
         id="77249",
         course_id="40286",
@@ -159,8 +247,13 @@ def test_build_homework_prompt_includes_details_and_attachments() -> None:
         status=AssignmentStatus.NOT_SUBMITTED,
     )
     prompt = pipeline.build_homework_prompt(
-        "編譯器", assignment, [("spec.txt", "Token list")], extra_instruction="附註解"
+        "編譯器",
+        assignment,
+        [("spec.txt", "Token list")],
+        extra_instruction="附註解",
+        system_prompt="SYSTEM_RULES",
     )
+    assert prompt.startswith("SYSTEM_RULES")
     assert "編譯器" in prompt
     assert "請實作詞法分析器" in prompt
     assert "spec.txt" in prompt
@@ -181,7 +274,7 @@ async def test_call_gemini_and_openai_with_mock_transport(tmp_path: Path) -> Non
         assert parts[1]["inlineData"]["mimeType"] == "application/pdf"
         return httpx.Response(
             200,
-            json={"candidates": [{"content": {"parts": [{"text": '{"content": "ok"}'}]}}]},
+            json={"candidates": [{"content": {"parts": [{"text": '{"latex": "ok"}'}]}}]},
         )
 
     gem_cfg = pipeline.LlmConfig(
@@ -192,14 +285,14 @@ async def test_call_gemini_and_openai_with_mock_transport(tmp_path: Path) -> Non
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(gemini_handler)) as gem_client:
         gem_out = await pipeline.call_gemini(gem_cfg, "prompt", [pdf_file], http_client=gem_client)
-    assert gem_out == '{"content": "ok"}'
+    assert gem_out == '{"latex": "ok"}'
 
     def openai_handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer sk-secret"
         assert str(request.url) == "https://api.openai.com/v1/chat/completions"
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": '{"content": "openai ok"}'}}]},
+            json={"choices": [{"message": {"content": '{"latex": "openai ok"}'}}]},
         )
 
     oa_cfg = pipeline.LlmConfig(
@@ -210,4 +303,4 @@ async def test_call_gemini_and_openai_with_mock_transport(tmp_path: Path) -> Non
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(openai_handler)) as oa_client:
         oa_out = await pipeline.call_openai_compatible(oa_cfg, "prompt", http_client=oa_client)
-    assert oa_out == '{"content": "openai ok"}'
+    assert oa_out == '{"latex": "openai ok"}'

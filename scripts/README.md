@@ -66,23 +66,26 @@ uv run python scripts/setup_mcp.py --clients antigravity,chatgpt,claude --yes
 
 1. **自動準備環境**：自動執行 `uv sync`、首次自動安裝 Playwright Chromium，若還沒設定 `.env` 會直接引導輸入學號與密碼。
 2. **自動抓題目與附件**：登入 ee-class → 選擇作業 → 讀取作業說明並下載所有附件。
-3. **自動下 Prompt 寫作業**：優先使用 `.env` 中的 `GEMINI_API_KEY` / `OPENAI_API_KEY`；若未設定 API Key，會**自動偵測並呼叫本機已安裝的 AI Agent CLI**（`agy`、`claude`、`codex`、`gemini`，免 API Key）。
-4. **自動開啟檔案供確認**：把產生的解答或程式碼寫入 `downloads/generated_<作業ID>/` 後，**自動在系統預設編輯器／檢視器打開**；你可以直接檢查或修改並存檔。
-5. **按 `y` 確認送出**：確認無誤後在終端機輸入 `y`（即重新讀取你剛存檔的內容並正式繳交；或輸入 `d` 存草稿、`n` 取消），最後自動登出。
+3. **固定 LaTeX 格式並自動編譯成 PDF**：套用系統提示詞 [prompts/homework_latex_system.txt](prompts/homework_latex_system.txt) 要求 AI 產出固定學術 LaTeX 格式（優先使用 `.env` API Key；未設則自動呼叫本機 `agy` / `claude` / `codex` / `gemini` CLI），存成 `.tex` 並自動編譯成 A4 **`.pdf`**（有安裝 `tectonic`/`xelatex`/`pdflatex` 時直接編譯，否則自動透過內建 Chromium 排版轉 PDF）。
+4. **終端機直接顯示內容預覽**：不額外彈出視窗打擾，直接把完整易讀內容印在終端機裡。
+5. **明確確認才送出（防誤觸登出）**：等待輸入 `y` 正式繳交 PDF、`d` 存成草稿、`o` 用系統檢視器打開 PDF 查看、或 `n` 取消（空白 Enter 不會誤觸取消），最後安全登出。
 
 ### 常用參數（`scripts/auto_homework_pipeline.py`）
 
 ```bash
-# 指定本機 Agent CLI（免 API Key，可選 auto / agy / claude / codex / gemini-cli / gemini / openai）
-uv run python scripts/auto_homework_pipeline.py --backend agy --assignment-id 12345
+# 指定本機 Agent CLI 與推理強度（預設 medium）
+uv run python scripts/auto_homework_pipeline.py --backend agy --effort medium --assignment-id 12345
 
-# 只讓 AI 生成內容並自動開啟檔案預覽，不寫入 ee-class
+# 套用自訂 LaTeX / 格式系統提示詞
+uv run python scripts/auto_homework_pipeline.py --system-prompt ./my_prompt.txt
+
+# 只讓 AI 生成 LaTeX 並編譯 PDF、在終端機顯示預覽，不寫入 ee-class
 uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --dry-run
 
 # 指定額外作答要求，並先存成草稿
-uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --instruction "用繁體中文作答並附 Python 程式碼" --draft-only
+uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --instruction "用英文作答並附詳細推導" --draft-only
 
-# 完全自動化：不開啟檔案、不詢問確認直接正式繳交
+# 完全自動化：不詢問確認直接正式繳交 PDF
 uv run python scripts/auto_homework_pipeline.py --assignment-id 12345 --auto-submit
 ```
 
