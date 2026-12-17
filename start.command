@@ -9,7 +9,7 @@ cd "$SCRIPT_DIR"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
 echo "========================================"
-echo "  ee-class MCP 一鍵繳交／收回測試流程"
+echo "  ee-class MCP 作業查詢／繳交／收回工具"
 echo "========================================"
 echo
 
