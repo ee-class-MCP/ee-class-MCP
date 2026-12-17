@@ -111,7 +111,7 @@ class LlmConfig:
     model: str = ""
     base_url: str = ""
     cli_path: str = ""
-    effort: str = "medium"
+    effort: str = ""
 
 
 @dataclass(frozen=True)
@@ -197,7 +197,7 @@ def _ensure_eeclass_env(repo_root: Path) -> None:
     print("  已儲存帳密至 .env。\n")
 
 
-def _detect_cli_agent(which: Callable[[str], str | None], effort: str) -> LlmConfig | None:
+def _detect_cli_agent(which: Callable[[str], str | None], effort: str = "") -> LlmConfig | None:
     for provider, executable in _CLI_AGENTS:
         found = which(executable)
         if found:
@@ -211,7 +211,7 @@ def resolve_llm_config(
     environ: Mapping[str, str] | None = None,
     which: Callable[[str], str | None] = shutil.which,
     preferred_backend: str = "auto",
-    effort: str = "medium",
+    effort: str = "",
 ) -> LlmConfig:
     """Resolve an AI backend from API keys in ``.env``/env or installed local Agent CLIs."""
     merged = _parse_dotenv(env_path)
@@ -964,10 +964,12 @@ async def _await_with_progress[T](coro: Awaitable[T], label: str) -> T:
     while not task.done():
         elapsed = int(time.monotonic() - start)
         print(f"\r{label}...（已等待 {elapsed}s）", end="", flush=True)
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(task), timeout=1.0)
+        await asyncio.wait({task}, timeout=1.0)
     elapsed = int(time.monotonic() - start)
-    print(f"\r{label}... 完成（耗時 {elapsed}s）      ")
+    if not task.cancelled() and task.exception() is None:
+        print(f"\r{label}... 完成（耗時 {elapsed}s）      ")
+    else:
+        print()
     return await task
 
 
@@ -989,9 +991,9 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--effort",
-        choices=("low", "medium", "high"),
-        default="medium",
-        help="Reasoning effort passed to agy CLI (default: medium).",
+        choices=("", "low", "medium", "high"),
+        default="",
+        help="Optional reasoning effort passed to agy CLI (omitted by default).",
     )
     parser.add_argument(
         "--open",
