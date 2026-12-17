@@ -335,20 +335,18 @@ def check_environment(
 
     print("[0/6] 環境檢查：")
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    print(f"  {'✅' if python_ok else '❌'} Python：{py_ver}（需求 >= 3.14）")
+    print(f"  {'[OK]' if python_ok else '[ERR]'} Python：{py_ver}（需求 >= 3.14）")
     env_msg = "已設定" if eeclass_ready else "尚未設定"
-    print(f"  {'✅' if eeclass_ready else '❌'} .env 登入帳密：{env_msg}")
-    print(
-        f"  {'✅' if chromium_ready else '⚠️'} Playwright Chromium："
-        f"{'已安裝' if chromium_ready else '未偵測到（請執行 uv run playwright install chromium）'}"
-    )
+    print(f"  {'[OK]' if eeclass_ready else '[ERR]'} .env 登入帳密：{env_msg}")
+    pw_msg = "已安裝" if chromium_ready else "未偵測到（請執行 uv run playwright install chromium）"
+    print(f"  {'[OK]' if chromium_ready else '[WARN]'} Playwright Chromium：{pw_msg}")
     if backends:
         names = "、".join(_CLI_DISPLAY_NAMES[cfg.provider] for _, cfg in backends)
-        print(f"  ✅ 可用 AI Agent / API：{names}")
+        print(f"  [OK] 可用 AI Agent / API：{names}")
     else:
-        print("  ⚠️ 可用 AI Agent / API：未偵測到（僅可使用 [2] 上傳本機檔案）")
+        print("  [WARN] 可用 AI Agent / API：未偵測到（僅可使用 [2] 上傳本機檔案）")
     pdf_desc = f"本機 {pdf_compiler}" if pdf_compiler else "內建 Playwright Chromium 轉檔"
-    print(f"  {'✅' if pdf_engine != 'missing' else '⚠️'} PDF 轉檔引擎：{pdf_desc}\n")
+    print(f"  {'[OK]' if pdf_engine != 'missing' else '[WARN]'} PDF 轉檔引擎：{pdf_desc}\n")
 
     return {
         "python_ok": python_ok,
@@ -1751,7 +1749,17 @@ async def run_pipeline(args: argparse.Namespace) -> int:
         await client.close()
 
 
+def _configure_console_encoding() -> None:
+    """Avoid UnicodeEncodeError on legacy Windows CP950 consoles."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            with contextlib.suppress(AttributeError, OSError, ValueError):
+                reconfigure(errors="replace")
+
+
 def main() -> int:
+    _configure_console_encoding()
     args = _parse_args()
     try:
         return asyncio.run(run_pipeline(args))
