@@ -10,6 +10,7 @@ from eeclass_mcp.app_context import get_app_context
 from eeclass_mcp.client.protocol import (
     AssignmentAlreadySubmittedError,
     AssignmentNotEditableError,
+    AssignmentSubmissionResult,
     AttachmentFileNotFoundError,
     AttachmentPolicyRequiredError,
     AttachmentTooLargeError,
@@ -17,12 +18,9 @@ from eeclass_mcp.client.protocol import (
     DraftNotDeletableError,
     EeClassClientError,
     EmptySubmissionError,
+    ExistingAttachmentPolicy,
     NotGroupLeaderError,
     SessionExpiredError,
-)
-from eeclass_mcp.models.assignment_submission import (
-    AssignmentSubmissionResult,
-    ExistingAttachmentPolicy,
 )
 
 logger = logging.getLogger(__name__)

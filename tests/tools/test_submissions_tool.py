@@ -10,20 +10,18 @@ from eeclass_mcp.app_context import AppContext
 from eeclass_mcp.client.protocol import (
     AssignmentAlreadySubmittedError,
     AssignmentNotEditableError,
+    AssignmentSubmissionAction,
+    AssignmentSubmissionResult,
     AttachmentPolicyRequiredError,
     AttachmentTooLargeError,
     DraftNotDeletableError,
     EeClassClient,
+    ExistingAttachmentPolicy,
     NotGroupLeaderError,
     SessionExpiredError,
 )
 from eeclass_mcp.config import Settings
 from eeclass_mcp.models.assignment import AssignmentStatus
-from eeclass_mcp.models.assignment_submission import (
-    AssignmentSubmissionAction,
-    AssignmentSubmissionResult,
-    ExistingAttachmentPolicy,
-)
 from eeclass_mcp.tools.submissions import (
     delete_assignment_draft,
     save_assignment_draft,
