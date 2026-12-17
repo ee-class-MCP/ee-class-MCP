@@ -53,6 +53,7 @@ from eeclass_mcp.models.assignment import AssignmentStatus, SubmissionAttachment
 from live_submission import (
     CONTENTS_TEST_TEXT,
     CONTENTS_TEST_TITLE,
+    require_live_assignment_id,
     run_contents_scenario,
     run_delete_scenario,
     run_submit_scenario,
@@ -964,15 +965,23 @@ LIVE_PAGES = {
 }
 
 
+FAKE_ASSIGNMENT_ID = "75167"
+
+
 class FakeLiveClient:
-    """Assignment 75167 as a small state machine; ``broken`` names methods that fail."""
+    """Fake assignment state machine; ``broken`` names methods that fail."""
 
     def __init__(
-        self, state: ReportState, files: list[str] | None = None, content: str = ""
+        self,
+        state: ReportState,
+        files: list[str] | None = None,
+        content: str = "",
+        assignment_id: str = FAKE_ASSIGNMENT_ID,
     ) -> None:
         self.state = state
         self.files = list(files or [])
         self.content = content
+        self.assignment_id = assignment_id
         self.calls: list[str] = []
         self.broken: dict[str, Exception] = {}
         self.fail_after: dict[str, Exception] = {}
@@ -990,7 +999,7 @@ class FakeLiveClient:
                 ReportState.UNKNOWN: "dashboard.html",
             }
             assignment, report = fixture(names[self.state]), ""
-        if path == "/course/homework/75167":
+        if path == f"/course/homework/{self.assignment_id}":
             return assignment
         if self.state is ReportState.LOCKED:
             return fixture("homework_report_75556_locked.html")
@@ -1007,7 +1016,7 @@ class FakeLiveClient:
         return str(soup)
 
     def _do(self, name: str, assignment_id: str, state: ReportState) -> None:
-        assert assignment_id == "75167"
+        assert assignment_id == self.assignment_id
         self.calls.append(name)
         if error := self.broken.get(name):
             raise error
@@ -1019,7 +1028,7 @@ class FakeLiveClient:
         self, action: AssignmentSubmissionAction, status: AssignmentStatus
     ) -> AssignmentSubmissionResult:
         return AssignmentSubmissionResult(
-            assignment_id="75167",
+            assignment_id=self.assignment_id,
             action=action,
             status=status,
             report_id=None if status is AssignmentStatus.NOT_SUBMITTED else "1898030",
@@ -1064,14 +1073,14 @@ class FakeLiveClient:
 
 async def test_live_delete_saves_a_test_draft_first_when_not_submitted(tmp_path: Path) -> None:
     client = FakeLiveClient(ReportState.NOT_SUBMITTED)
-    await run_delete_scenario(client, BASE, tmp_path)
+    await run_delete_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == ["save", "delete"]
     assert client.state is ReportState.NOT_SUBMITTED
 
 
 async def test_live_delete_removes_a_draft_holding_only_test_files(tmp_path: Path) -> None:
     client = FakeLiveClient(ReportState.DRAFT, [TEST_FILE, "eeclass_mcp_test_2.txt"])
-    await run_delete_scenario(client, BASE, tmp_path)
+    await run_delete_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == ["delete"]
 
 
@@ -1091,14 +1100,14 @@ async def test_live_delete_never_touches_anything_but_test_files(
 ) -> None:
     client = FakeLiveClient(ReportState.DRAFT, files, content)
     with pytest.raises(pytest.fail.Exception, match="75167"):
-        await run_delete_scenario(client, BASE, tmp_path)
+        await run_delete_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == []
 
 
 async def test_live_delete_is_skipped_for_a_withdrawn_draft(tmp_path: Path) -> None:
     client = FakeLiveClient(ReportState.WITHDRAWN_DRAFT, [TEST_FILE])
     with pytest.raises(pytest.skip.Exception, match="刪除"):
-        await run_delete_scenario(client, BASE, tmp_path)
+        await run_delete_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == []
 
 
@@ -1118,7 +1127,7 @@ async def test_live_tests_stop_at_once_in_any_other_starting_state(
     client = FakeLiveClient(state, [TEST_FILE])
     run = run_delete_scenario if scenario == "delete" else run_submit_scenario
     with pytest.raises(pytest.fail.Exception, match=state.value):
-        await run(client, BASE, tmp_path)
+        await run(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == []
 
 
@@ -1128,7 +1137,7 @@ async def test_live_submit_does_not_start_from_a_draft_that_can_still_be_deleted
     # Submitting would remove the delete button before FR-014 could use it.
     client = FakeLiveClient(ReportState.DRAFT, [TEST_FILE])
     with pytest.raises(pytest.fail.Exception, match="FR-014"):
-        await run_submit_scenario(client, BASE, tmp_path)
+        await run_submit_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == []
 
 
@@ -1140,7 +1149,7 @@ async def test_live_submit_runs_two_rounds_and_ends_withdrawn(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], state: ReportState, files: list[str]
 ) -> None:
     client = FakeLiveClient(state, files)
-    await run_submit_scenario(client, BASE, tmp_path)
+    await run_submit_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == ["write+submit", "withdraw", "refused delete", "submit", "withdraw"]
     assert client.state is ReportState.WITHDRAWN_DRAFT
     assert client.files[:-1] == files
@@ -1155,7 +1164,7 @@ async def test_live_submit_failing_while_submitted_withdraws_once_and_still_fail
     client = FakeLiveClient(ReportState.WITHDRAWN_DRAFT)
     client.fail_after[step] = EeClassClientError("original failure")
     with pytest.raises(EeClassClientError, match="original failure"):
-        await run_submit_scenario(client, BASE, tmp_path)
+        await run_submit_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls[-2:] == [step, "withdraw"]
     assert client.state is ReportState.WITHDRAWN_DRAFT
     assert "withdrawn_draft" in capsys.readouterr().out
@@ -1167,7 +1176,7 @@ async def test_live_submit_failing_in_a_draft_presses_nothing_more(
     client = FakeLiveClient(ReportState.WITHDRAWN_DRAFT)
     client.broken["write+submit"] = EeClassClientError("original failure")
     with pytest.raises(EeClassClientError, match="original failure"):
-        await run_submit_scenario(client, BASE, tmp_path)
+        await run_submit_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == ["write+submit"]
     assert "withdrawn_draft" in capsys.readouterr().out
 
@@ -1178,7 +1187,7 @@ async def test_live_submit_that_cannot_be_withdrawn_prints_the_address(
     client = FakeLiveClient(ReportState.WITHDRAWN_DRAFT)
     client.broken["withdraw"] = EeClassClientError("withdraw refused")
     with pytest.raises(EeClassClientError, match="withdraw refused"):
-        await run_submit_scenario(client, BASE, tmp_path)
+        await run_submit_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == ["write+submit", "withdraw", "withdraw"]
     printed = capsys.readouterr().out
     for expected in ("submitted_withdrawable", f"{BASE}/course/homework/75167", "收回作業"):
@@ -1191,7 +1200,7 @@ async def test_live_submit_with_unreadable_state_prints_the_address(
     client = FakeLiveClient(ReportState.WITHDRAWN_DRAFT)
     client.unreadable_after = "write+submit"
     with pytest.raises(EeClassClientError, match="no network"):
-        await run_submit_scenario(client, BASE, tmp_path)
+        await run_submit_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == ["write+submit"]
     printed = capsys.readouterr().out
     assert f"{BASE}/course/homework/75167" in printed
@@ -1202,7 +1211,7 @@ async def test_live_submit_interrupted_by_the_user_is_withdrawn_too(tmp_path: Pa
     client = FakeLiveClient(ReportState.WITHDRAWN_DRAFT)
     client.fail_after["submit"] = asyncio.CancelledError()  # type: ignore[assignment]
     with pytest.raises(asyncio.CancelledError):
-        await run_submit_scenario(client, BASE, tmp_path)
+        await run_submit_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.state is ReportState.WITHDRAWN_DRAFT
 
 
@@ -1290,7 +1299,7 @@ async def test_live_contents_writes_replaces_and_clears_then_keeps_the_title(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], state: ReportState
 ) -> None:
     client = FakeContentsClient(state, [TEST_FILE, "eeclass_mcp_test_2.txt"])
-    await run_contents_scenario(client, BASE, tmp_path)
+    await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
 
     first, second, third = client.saves
     assert first == {"title": CONTENTS_TEST_TITLE, "content": CONTENTS_TEST_TEXT}
@@ -1331,7 +1340,7 @@ async def test_live_contents_stops_in_any_other_starting_state(
 ) -> None:
     client = FakeContentsClient(state)
     with pytest.raises(pytest.fail.Exception, match=state.value):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.calls == []
 
 
@@ -1363,7 +1372,7 @@ async def test_live_contents_never_writes_over_the_users_own_work(
 ) -> None:
     client = FakeContentsClient(ReportState.WITHDRAWN_DRAFT, files, content, title)
     with pytest.raises(pytest.fail.Exception, match=reason) as failure:
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert "75167" in str(failure.value)
     assert client.calls == []
 
@@ -1377,7 +1386,7 @@ async def test_live_contents_prints_the_original_title_before_the_first_write(
         2: EeClassClientError("save refused"),
     }
     with pytest.raises(EeClassClientError, match="save refused"):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert f"原標題：{OWN_TITLE}" in capsys.readouterr().out
 
 
@@ -1387,7 +1396,7 @@ async def test_live_contents_failing_after_the_first_write_restores_title_and_co
     client = FakeContentsClient()
     client.fail_on_save = {2: EeClassClientError("save refused")}
     with pytest.raises(EeClassClientError, match="save refused"):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.saves[-1] == {"title": OWN_TITLE, "content": ""}
     assert len(client.saves) == 3
     assert _contents_now(client) == (OWN_TITLE, "", [TEST_FILE])
@@ -1403,7 +1412,7 @@ async def test_live_contents_page_not_matching_stops_and_clears_only_the_content
     client = FakeContentsClient()
     client.garble_on_save = 3
     with pytest.raises(AssertionError):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert len(client.saves) == 4
     assert client.saves[-1] == {"content": ""}
     title, content, files = _contents_now(client)
@@ -1416,7 +1425,7 @@ async def test_live_contents_first_step_not_matching_does_not_go_on(tmp_path: Pa
     client = FakeContentsClient()
     client.garble_on_save = 1
     with pytest.raises(AssertionError):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert len(client.saves) == 2  # step 1 and the restore; no new file was uploaded
     assert "file_paths" not in client.saves[-1]
     assert _contents_now(client) == (OWN_TITLE, "", [TEST_FILE])
@@ -1431,7 +1440,7 @@ async def test_live_contents_restore_failing_still_fails_and_prints_the_address(
         3: EeClassClientError("save refused"),
     }
     with pytest.raises(EeClassClientError, match="save refused"):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert len(client.saves) == 3
     printed = capsys.readouterr().out
     assert "沒有復原成功" in printed
@@ -1442,7 +1451,7 @@ async def test_live_contents_interrupted_by_the_user_is_restored_too(tmp_path: P
     client = FakeContentsClient()
     client.fail_on_save = {2: asyncio.CancelledError()}
     with pytest.raises(asyncio.CancelledError):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.saves[-1] == {"title": OWN_TITLE, "content": ""}
 
 
@@ -1457,7 +1466,7 @@ async def test_live_contents_empty_tags_left_after_clearing_fail_and_are_cleared
     client = FakeContentsClient()
     client.residue_on_save = 3
     with pytest.raises(AssertionError):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert len(client.saves) == 4
     assert client.saves[-1] == {"content": ""}
     assert client.content == ""
@@ -1504,7 +1513,7 @@ async def test_live_contents_restore_writes_nothing_unless_it_reads_the_draft(
     client.fail_on_save = {2: EeClassClientError("save refused")}
     client.on_failure = lambda: what_happens(client)
     with pytest.raises(EeClassClientError, match="save refused"):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert len(client.saves) == 2  # step 1 and the failed step 2; the restore wrote nothing
     assert f"原標題：{OWN_TITLE}" in _after_restore_failed(capsys.readouterr().out)
 
@@ -1518,7 +1527,7 @@ async def test_live_contents_restore_write_failing_names_the_original_title(
         3: EeClassClientError("restore refused"),
     }
     with pytest.raises(EeClassClientError, match="save refused"):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert len(client.saves) == 3
     assert f"原標題：{OWN_TITLE}" in _after_restore_failed(capsys.readouterr().out)
 
@@ -1530,7 +1539,35 @@ async def test_live_contents_restore_that_leaves_the_test_title_is_not_a_success
     client.fail_on_save = {2: EeClassClientError("save refused")}
     client.title_ignored_on_save = 3
     with pytest.raises(EeClassClientError, match="save refused"):
-        await run_contents_scenario(client, BASE, tmp_path)
+        await run_contents_scenario(client, BASE, tmp_path, FAKE_ASSIGNMENT_ID)
     assert client.saves[-1] == {"title": OWN_TITLE, "content": ""}
     assert client.title == CONTENTS_TEST_TITLE
     assert f"原標題：{OWN_TITLE}" in _after_restore_failed(capsys.readouterr().out)
+
+
+def test_require_live_assignment_id_reads_env_and_dotenv_and_skips_when_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("EECLASS_TEST_ASSIGNMENT_ID", raising=False)
+
+    with pytest.raises(pytest.skip.Exception, match="EECLASS_TEST_ASSIGNMENT_ID"):
+        require_live_assignment_id()
+
+    monkeypatch.setenv("EECLASS_TEST_ASSIGNMENT_ID", "   ")
+    with pytest.raises(pytest.skip.Exception, match="EECLASS_TEST_ASSIGNMENT_ID"):
+        require_live_assignment_id()
+
+    monkeypatch.setenv("EECLASS_TEST_ASSIGNMENT_ID", " 99999 ")
+    assert require_live_assignment_id() == "99999"
+
+    monkeypatch.delenv("EECLASS_TEST_ASSIGNMENT_ID", raising=False)
+    (tmp_path / ".env").write_text("EECLASS_TEST_ASSIGNMENT_ID=88888\n", encoding="utf-8")
+    assert require_live_assignment_id() == "88888"
+
+
+async def test_live_scenarios_use_passed_assignment_id(tmp_path: Path) -> None:
+    client = FakeLiveClient(ReportState.NOT_SUBMITTED, assignment_id="99999")
+    await run_delete_scenario(client, BASE, tmp_path, "99999")
+    assert client.calls == ["save", "delete"]
+    assert client.state is ReportState.NOT_SUBMITTED
