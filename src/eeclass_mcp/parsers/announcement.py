@@ -83,6 +83,30 @@ def _id_from_url(url: str) -> str | None:
     return values[0].strip() if values and values[0].strip() else None
 
 
+def extract_announcement_fetch_urls(html: str) -> dict[str, str]:
+    """Return ``{announcement_id: data_url}`` from a course bulletin list page.
+
+    SECURITY: The returned ``data_url`` contains a session-bound ``ajaxAuth`` token
+    needed only to fetch ``/bulletin/content/``. Callers must never store, log, or
+    expose these URLs in model output or vector database metadata.
+    """
+    soup = BeautifulSoup(html, "lxml")
+    if (
+        soup.select_one("table#bulletinMgrTable") is None
+        and soup.select_one(".mod_bulletin-list") is None
+    ):
+        raise ValueError("Not an ee-class announcement list page.")
+
+    urls: dict[str, str] = {}
+    for row in soup.select("table#bulletinMgrTable tbody tr"):
+        link = row.select_one("a.fs-bulletin-item")
+        data_url = str(link.get("data-url", "")).strip() if link else ""
+        ann_id = _id_from_url(data_url)
+        if ann_id and data_url:
+            urls[ann_id] = data_url
+    return urls
+
+
 def parse_announcements(
     html: str,
     course_id: str,
@@ -149,6 +173,24 @@ def _parse_content_attachments(root: Tag, base_url: str, fallback_url: str) -> l
             )
         )
     return attachments
+
+
+def extract_announcement_attachment_urls(
+    html: str, base_url: str = DEFAULT_BASE_URL
+) -> dict[str, str]:
+    """Return ``{attachment_id: real_download_url}`` from an announcement content page.
+
+    SECURITY: Returned URLs may carry session-bound ``ajaxAuth`` tokens needed solely
+    for in-memory downloading. Never store, log, or expose them in model output or RAG metadata.
+    """
+    soup = BeautifulSoup(html, "lxml")
+    urls: dict[str, str] = {}
+    for link in soup.select('.fs-filelist a[href^="/filedownload/"]'):
+        href = str(link.get("href", "")).strip()
+        m = _FILEDOWNLOAD_HREF.match(href)
+        if m and href:
+            urls[m.group(1)] = urljoin(base_url, href)
+    return urls
 
 
 def parse_announcement_content(

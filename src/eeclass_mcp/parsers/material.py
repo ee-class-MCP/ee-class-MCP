@@ -196,6 +196,75 @@ def _parse_attachments(soup: BeautifulSoup, base_url: str, page_url: str) -> lis
     return attachments
 
 
+def extract_material_attachment_urls(html: str, base_url: str = DEFAULT_BASE_URL) -> dict[str, str]:
+    """Return ``{attachment_id: real_download_url}`` from a material detail page.
+
+    SECURITY: Returned URLs may carry session-bound ``ajaxAuth`` tokens needed solely
+    for in-memory downloading. Never store, log, or expose them in model output or RAG metadata.
+    """
+    soup = BeautifulSoup(html, "lxml")
+    base = (base_url or DEFAULT_BASE_URL).rstrip("/") + "/"
+    urls: dict[str, str] = {}
+    for li in soup.select(".mod_media-attachList ul > li"):
+        link = li.select_one("div.text a[href]")
+        if link is None:
+            continue
+        href = str(link.get("href", "")).strip()
+        m = _FILEDOWNLOAD_HREF.search(href)
+        if m and href:
+            urls[m.group(1)] = urljoin(base, href)
+    return urls
+
+
+def extract_material_main_file_info(
+    html: str, base_url: str = DEFAULT_BASE_URL
+) -> tuple[str, str | None] | None:
+    """Return ``(download_url, file_size)`` for a material's main uploaded file.
+
+    On ee-class slide/file pages, the uploaded file is linked via ``/media/download/{id}/?auth=...``
+    and its original size appears under ``原始容量`` in ``.mod_media-detail dl``.
+
+    SECURITY: The returned URL carries a session-bound ``auth`` token needed solely for
+    in-memory downloading. Never store, log, or expose it in model output or RAG metadata.
+    """
+    soup = BeautifulSoup(html, "lxml")
+    link = soup.select_one('a[href^="/media/download/"]')
+    if link is None:
+        return None
+    href = str(link.get("href", "")).strip()
+    if not href:
+        return None
+
+    size: str | None = None
+    for dt in soup.select(".mod_media-detail dl dt"):
+        if _text(dt) == "原始容量":
+            dd = dt.find_next_sibling("dd")
+            size = _text(dd)
+            break
+
+    base = (base_url or DEFAULT_BASE_URL).rstrip("/") + "/"
+    return urljoin(base, href), size
+
+
+def extract_material_slide_image_urls(html: str, base_url: str = DEFAULT_BASE_URL) -> list[str]:
+    """Return ordered rendered slide image URLs from ``#pptContainer section.slide img[src]``.
+
+    Used as a native multimodal fallback when a material's main uploaded file is a legacy
+    binary format (e.g. ``.ppt``) that cannot be parsed directly with ``python-pptx``.
+    """
+    soup = BeautifulSoup(html, "lxml")
+    base = (base_url or DEFAULT_BASE_URL).rstrip("/") + "/"
+    urls: list[str] = []
+    for img in soup.select("#pptContainer section.slide img[src]"):
+        src = str(img.get("src", "")).strip()
+        if not src:
+            continue
+        resolved = _safe_url(src, base, fallback="")
+        if resolved:
+            urls.append(resolved)
+    return urls
+
+
 def _detail_published_at(soup: BeautifulSoup, now: datetime | None) -> datetime | None:
     """Prefer the exact publish timestamp in ``#doc-tabs-detail``; fall back to updated hint."""
     for dt in soup.select(".mod_media-detail dl dt"):
