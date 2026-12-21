@@ -15,6 +15,26 @@ dependencies = [
     "pydantic-settings>=2.16.3",
 ]
 
+[project.optional-dependencies]
+rag = [
+    "chromadb>=1.5.0",
+    "pypdf>=7.0.0",
+    "python-docx>=1.2.0",
+    "python-pptx>=1.0.2",
+    "sentence-transformers[image]>=6.0.0",
+    "torch>=2.16.0",
+    "torchvision>=0.29.0",
+]
+rag-cuda = [
+    "chromadb>=1.5.0",
+    "pypdf>=7.0.0",
+    "python-docx>=1.2.0",
+    "python-pptx>=1.0.2",
+    "sentence-transformers[image]>=6.0.0",
+    "torch>=2.16.0",
+    "torchvision>=0.29.0",
+]
+
 [project.scripts]
 eeclass-mcp = "eeclass_mcp.server:main"
 
@@ -48,3 +68,31 @@ markers = [
     "integration: tests that require live NCU ee-class access (deselected by default)",
 ]
 addopts = "-m 'not integration'"
+
+[tool.uv]
+conflicts = [
+    [
+        { extra = "rag" },
+        { extra = "rag-cuda" },
+    ],
+]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "rag", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { index = "pytorch-cu132", extra = "rag-cuda", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+torchvision = [
+    { index = "pytorch-cpu", extra = "rag", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { index = "pytorch-cu132", extra = "rag-cuda", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
