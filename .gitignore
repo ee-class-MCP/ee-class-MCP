@@ -30,8 +30,9 @@ playwright-report/
 test-results/
 *.zip
 
-# Downloaded attachments & logs
+# Downloaded attachments, local vector store & logs
 downloads/
+data/
 *.log
 
 # IDEs & OS
