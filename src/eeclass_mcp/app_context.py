@@ -6,6 +6,7 @@ from mcp.server.mcpserver import Context
 
 from eeclass_mcp.client.protocol import EeClassClient
 from eeclass_mcp.config import Settings
+from eeclass_mcp.rag.pipeline import RagService
 
 
 @dataclass(slots=True)
@@ -14,6 +15,7 @@ class AppContext:
 
     settings: Settings
     client: EeClassClient
+    rag_service: RagService | None = None
 
 
 def get_app_context(ctx: Context) -> AppContext:
