@@ -163,6 +163,28 @@ For branch naming, Conventional Commits, AI disclosure requirements, and PR revi
 
 ---
 
+## Team
+
+Group 03 (G03) — final project team.
+
+| Member | GitHub |
+|---|---|
+| Allen Wei *(Leader)* | @Alllen95Wei |
+| Paimon *(Vice Leader)*| @Standoff1315 |
+| Mofish Wang| @mofish1206 |
+| EnLin| @EnLin06 |
+| Andy Chiang| @ELSKKR |
+| James Hu | @reireimylove |
+| Max Chien | @tibaosl |
+| Kevin Wang | @kkkvvvnnn |
+| Brian Wei | @brianwwei |
+| Eason Lai | @easonlaim7 |
+| Jeremy | @TheDarkness03|
+
+Individual contributions are visible in this repository's commit history and pull requests. Thanks for everyone's contributions!
+
+---
+
 ## License
 
 This project is licensed under the [GNU General Public License v3.0](LICENSE).
