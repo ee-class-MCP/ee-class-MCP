@@ -169,19 +169,19 @@ Group 03 (G03) — final project team.
 
 | Member | GitHub |
 |---|---|
-| Allen Wei (team leader) | @Alllen95Wei |
-| 王宇傑 Wang Yu-Jie | @mofish1206 |
-| 江育恩 Chiang Yu-En | @EnLin06 |
-| 林志恩 Lin Zhi-En | @ELSKKR |
-| 賴柏宇 Lai Po-Yu | @reireimylove |
-| 簡家宏 Chien Chia-Hung | @tibaosl |
-| 黃敬倫 Huang Jing-Lun | @kkkvvvnnn |
-| 魏絃恩 Wei Shian-En (Brian Wei) | @brianwwei |
-| 賴柏諭 Lai Po-Yu | @easonlaim7 |
-| Paimon | @Standoff1315 |
-| Jeremy Donat-goninet | (written report) |
+| Allen Wei *(Leader)* | @Alllen95Wei |
+| Paimon *(Vice Leader)*| @Standoff1315 |
+| Mofish Wang| @mofish1206 |
+| EnLin| @EnLin06 |
+| Andy Chiang| @ELSKKR |
+| James Hu | @reireimylove |
+| Max Chien | @tibaosl |
+| Kevin Wang | @kkkvvvnnn |
+| Brian Wei | @brianwwei |
+| Eason Lai | @easonlaim7 |
+| Jeremy | @TheDarkness03|
 
-Individual contributions are visible in this repository's commit history and pull requests.
+Individual contributions are visible in this repository's commit history and pull requests. Thanks for everyone's contributions!
 
 ---
 
